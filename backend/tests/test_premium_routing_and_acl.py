@@ -4,17 +4,23 @@ import json
 import pytest
 import yaml
 from app.api import (
+    SettingsPayload,
     SourceCreate,
     SourceUpdate,
+    UserSettingsPayload,
     admin_create_source,
     admin_list_sources,
     admin_update_source,
     batch_ping_nodes,
+    check_domain_routing,
     export_subscription,
+    get_routing_overview,
     list_nodes,
     list_sources,
     ping_node_endpoint,
     toggle_shared_source_for_user,
+    update_settings,
+    update_user_settings,
 )
 from app.builder import (
     DYNAMIC_GLOBAL_GROUP_NAME,
@@ -164,6 +170,10 @@ def test_clash_routing_isolates_premium_and_locks_global():
     assert "DOMAIN-SUFFIX,work-ai.example,精选高级" in rules
     assert "DOMAIN-SUFFIX,claude.ai,精选高级" in rules
     assert "DOMAIN-SUFFIX,gemini.google.com,精选高级" in rules
+    assert "DOMAIN-SUFFIX,geminiweb-pa.clients6.google.com,精选高级" in rules
+    assert "DOMAIN-SUFFIX,gemini.gstatic.com,精选高级" in rules
+    assert "+.tailscale.com" in config["dns"]["fake-ip-filter"]
+    assert "+.ts.net" in config["dns"]["fake-ip-filter"]
     assert "DOMAIN-SUFFIX,google.com,[7897] 主出站" in rules
     assert rules[-1] == "MATCH,[7897] 主出站"
     # custom_proxy_domains overrides built-in AI rule to cheap main proxy
@@ -436,5 +446,111 @@ async def test_db_init_adds_tier_and_share_scope_preserving_existing_residential
     async with engine.begin() as conn:
         rows = (await conn.execute(text("SELECT id, tier, share_scope FROM sources ORDER BY id"))).all()
         assert rows == [(1, "premium", "all"), (2, "standard", "all")]
+        u_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(users)"))).all()}
+        assert "custom_premium_domains" in u_cols
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_user_custom_premium_domains_and_routing_overview_check():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with factory() as db:
+        sister = User(
+            id=1,
+            username="sister",
+            role="user",
+            sub_hash_token="sister-tok",
+            clash_mixed_port="7897",
+            custom_direct_domains="ying-qing.cn, my-nas.local",
+            custom_proxy_domains="openai.com",
+            is_active=True,
+        )
+        friend = User(
+            id=2,
+            username="friend",
+            role="user",
+            sub_hash_token="friend-tok",
+            clash_mixed_port="7897",
+            is_active=True,
+        )
+        db.add_all([sister, friend])
+        db.add(Setting(key="admin_premium_domains", value="sora.com"))
+        await db.flush()
+
+        std_src = Source(id=1, name="Cheap", url="local://std", is_shared=True, tier="standard", share_scope="all", enabled=True)
+        prem_src = Source(id=2, name="HomeIP", url="local://prem", is_shared=False, owner_user_id=1, tier="premium", enabled=True)
+        db.add_all([std_src, prem_src])
+        db.add_all([
+            Node(id=1, source_id=1, original_name="jp", display_name="[CH] 🇯🇵 jp", node_type="ss", server="std.test", port=443, country_code="JP", is_residential=False, config_json={"type": "ss", "server": "std.test", "port": 443, "cipher": "aes-128-gcm", "password": "pw"}),
+            Node(id=2, source_id=2, original_name="us", display_name="[HM] 🇺🇸 us", node_type="ss", server="prem.test", port=443, country_code="US", is_residential=True, config_json={"type": "ss", "server": "prem.test", "port": 443, "cipher": "aes-128-gcm", "password": "pw"}),
+        ])
+        await db.commit()
+
+        # User updates their own custom_premium_domains via both endpoints
+        await update_settings(SettingsPayload(custom_premium_domains="my-ai.example"), user=sister, db=db)
+        await update_user_settings(UserSettingsPayload(custom_premium_domains="my-ai.example\nmy-ai2.example"), user=sister, db=db)
+
+        req = Request({"type": "http", "method": "GET", "path": "/c/tok", "headers": [(b"host", b"example.test")], "scheme": "https", "query_string": b""})
+        sister_clash = yaml.safe_load((await export_subscription(req, db, sister.sub_hash_token, target="clash")).body)
+        friend_clash = yaml.safe_load((await export_subscription(req, db, friend.sub_hash_token, target="clash")).body)
+        sister_sb = json.loads((await export_subscription(req, db, sister.sub_hash_token, target="sing-box")).body)
+        friend_sb = json.loads((await export_subscription(req, db, friend.sub_hash_token, target="sing-box")).body)
+
+        assert "DOMAIN-SUFFIX,my-ai.example,精选高级" in sister_clash["rules"]
+        assert "DOMAIN-SUFFIX,my-ai2.example,精选高级" in sister_clash["rules"]
+        assert "DOMAIN-SUFFIX,my-ai.example,精选高级" not in friend_clash["rules"]
+        assert any(r.get("outbound") == "PREMIUM" and "my-ai.example" in r.get("domain_suffix", []) for r in sister_sb["route"]["rules"])
+        assert not any(r.get("outbound") == "PREMIUM" and "my-ai.example" in r.get("domain_suffix", []) for r in friend_sb["route"]["rules"])
+
+        sister_overview = await get_routing_overview(user=sister, db=db)
+        friend_overview = await get_routing_overview(user=friend, db=db)
+        assert sister_overview["has_premium_nodes"] is True
+        assert friend_overview["has_premium_nodes"] is False
+        assert sister_overview["premium"]["user"] == ["my-ai.example", "my-ai2.example"]
+        assert sister_overview["premium"]["admin"] == ["sora.com"]
+        assert friend_overview["premium"]["user"] == []
+
+        # URL normalization & exact priority checks
+        c_chatgpt = await check_domain_routing(user=sister, db=db, query="https://ChatGPT.com/c/123?foo=1")
+        assert c_chatgpt["normalized"] == "chatgpt.com"
+        assert c_chatgpt["target_group"] == "精选高级" and c_chatgpt["category"] == "premium"
+
+        c_direct = await check_domain_routing(user=sister, db=db, query="sub.my-nas.local")
+        assert c_direct["target_group"] == "DIRECT" and c_direct["category"] == "direct"
+
+        # sister pulled openai.com back to main proxy via custom_proxy_domains
+        c_override = await check_domain_routing(user=sister, db=db, query="api.openai.com")
+        assert c_override["target_group"] == "[7897] 主出站" and c_override["category"] == "main"
+
+        c_user_prem = await check_domain_routing(user=sister, db=db, query="app.my-ai.example")
+        assert c_user_prem["target_group"] == "精选高级" and c_user_prem["source"] == "我的精选高级域名"
+
+        c_admin_prem = await check_domain_routing(user=sister, db=db, query="sora.com")
+        assert c_admin_prem["target_group"] == "精选高级" and c_admin_prem["source"] == "管理员精选高级域名"
+
+        c_gemini = await check_domain_routing(user=friend, db=db, query="gemini.google.com")
+        assert c_gemini["target_group"] == "精选高级" and c_gemini["effective_note"] != ""
+
+        for gemini_sub in ("geminiweb-pa.clients6.google.com", "gemini.gstatic.com"):
+            c_sub = await check_domain_routing(user=sister, db=db, query=gemini_sub)
+            assert c_sub["target_group"] == "精选高级" and c_sub["category"] == "premium"
+
+        c_google = await check_domain_routing(user=sister, db=db, query="www.google.com")
+        assert c_google["target_group"] == "[7897] 主出站" and c_google["category"] == "main"
+
+        c_ip = await check_domain_routing(user=sister, db=db, query="192.168.1.1")
+        assert c_ip["target_group"] == "DIRECT" and c_ip["category"] == "direct"
+
+        c_fallback = await check_domain_routing(user=sister, db=db, query="youtube.com")
+        assert c_fallback["target_group"] == "[7897] 主出站" and c_fallback["matched_rule"] == "MATCH,[7897] 主出站"
+
+        with pytest.raises(HTTPException) as bad_query:
+            await check_domain_routing(user=sister, db=db, query="   ")
+        assert bad_query.value.status_code == 400
 
     await engine.dispose()

@@ -63,6 +63,7 @@ async def init_db():
             await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS theme_mode VARCHAR(16) NOT NULL DEFAULT 'system';"))
             await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_direct_domains TEXT DEFAULT 'ying-qing.cn';"))
             await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_proxy_domains TEXT DEFAULT '';"))
+            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_premium_domains TEXT DEFAULT '';"))
             await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_rules TEXT DEFAULT '';"))
             await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_shared_sources TEXT DEFAULT '';"))
         else:
@@ -92,6 +93,8 @@ async def init_db():
                     await conn.execute(text("ALTER TABLE users ADD COLUMN custom_direct_domains TEXT DEFAULT 'ying-qing.cn';"))
                 if "custom_proxy_domains" not in u_cols:
                     await conn.execute(text("ALTER TABLE users ADD COLUMN custom_proxy_domains TEXT DEFAULT '';"))
+                if "custom_premium_domains" not in u_cols:
+                    await conn.execute(text("ALTER TABLE users ADD COLUMN custom_premium_domains TEXT DEFAULT '';"))
                 if "custom_rules" not in u_cols:
                     await conn.execute(text("ALTER TABLE users ADD COLUMN custom_rules TEXT DEFAULT '';"))
                 if "disabled_shared_sources" not in u_cols:

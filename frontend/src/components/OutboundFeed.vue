@@ -177,6 +177,43 @@
         </div>
         <p v-if="tokenResetMessage" role="status" class="text-xs" :class="tokenResetError ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'">{{ tokenResetMessage }}</p>
 
+        <!-- 域名分流速测 -->
+        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <i class="fa-solid fa-magnifying-glass-location text-sky-500"></i>
+              <span>域名分流速测</span>
+            </span>
+            <button type="button" @click="$emit('openLookup')" class="text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer">
+              查看完整分流清单 →
+            </button>
+          </div>
+          <div class="flex items-center gap-2">
+            <input v-model="routeQuery" @keyup.enter="checkRoute" type="text"
+                   placeholder="输入域名或网址测试去向，如 gemini.google.com / youtube.com"
+                   class="flex-1 px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-sky-500">
+            <button type="button" @click="checkRoute" :disabled="checkingRoute || !routeQuery.trim()"
+                    class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 text-white transition cursor-pointer disabled:opacity-50 shrink-0">
+              {{ checkingRoute ? '检测中...' : '测一下' }}
+            </button>
+          </div>
+          <div v-if="routeCheckError" class="text-[11px] text-rose-600 dark:text-rose-400">{{ routeCheckError }}</div>
+          <div v-if="routeResult" class="p-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] space-y-1">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="font-mono font-semibold text-slate-700 dark:text-slate-200">{{ routeResult.normalized }}</span>
+              <span :class="routeBadgeClass(routeResult.category)" class="px-2 py-0.5 rounded font-bold border">
+                {{ routeResult.target_group }}
+              </span>
+            </div>
+            <div class="text-slate-500 dark:text-slate-400">
+              {{ routeResult.source }} · <code class="font-mono text-slate-700 dark:text-slate-300">{{ routeResult.matched_rule }}</code>
+            </div>
+            <div v-if="routeResult.effective_note" class="text-amber-700 dark:text-amber-300">
+              {{ routeResult.effective_note }}
+            </div>
+          </div>
+        </div>
+
         <!-- 规范说明 -->
         <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400 space-y-2">
           <div class="font-bold text-slate-900 dark:text-slate-200 flex items-center gap-1.5">
@@ -202,9 +239,10 @@ export default {
   name: 'OutboundFeed',
   props: {
     settings: { type: Object, required: true },
-    selectedTarget: { type: String, default: 'clash' }
+    selectedTarget: { type: String, default: 'clash' },
+    routingRefreshKey: { type: Number, default: 0 }
   },
-  emits: ['update:selectedTarget', 'openSettings', 'tokenReset'],
+  emits: ['update:selectedTarget', 'openSettings', 'openLookup', 'tokenReset'],
   setup(props, { emit }) {
     const copied = ref(false);
     const showQr = ref(false);
@@ -341,6 +379,46 @@ export default {
       emit('update:selectedTarget', t);
     };
 
+    const routeQuery = ref('');
+    const checkingRoute = ref(false);
+    const routeResult = ref(null);
+    const routeCheckError = ref('');
+
+    const checkRoute = async () => {
+      const q = (routeQuery.value || '').trim();
+      if (!q || checkingRoute.value) return;
+      checkingRoute.value = true;
+      routeCheckError.value = '';
+      try {
+        const res = await fetch(`/api/routing/check?query=${encodeURIComponent(q)}`, { credentials: 'include' });
+        const data = await res.json();
+        if (!res.ok) {
+          routeCheckError.value = data.detail || '检测失败';
+          routeResult.value = null;
+        } else {
+          routeResult.value = data;
+        }
+      } catch (e) {
+        routeCheckError.value = '网络异常，检测失败';
+      } finally {
+        checkingRoute.value = false;
+      }
+    };
+
+    watch(() => props.routingRefreshKey, () => {
+      if (routeResult.value && routeQuery.value.trim()) {
+        checkRoute();
+      }
+    });
+
+    const routeBadgeClass = (category) => {
+      if (category === 'premium') return 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800';
+      if (category === 'direct') return 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800';
+      if (category === 'reject') return 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800';
+      if (category === 'main') return 'bg-sky-100 text-sky-800 border-sky-300 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800';
+      return 'bg-indigo-100 text-indigo-800 border-indigo-300 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-800';
+    };
+
     return {
       copied,
       showQr,
@@ -359,7 +437,13 @@ export default {
       toggleQr,
       setQrMode,
       copySubscriptionUrl,
-      setTarget
+      setTarget,
+      routeQuery,
+      checkingRoute,
+      routeResult,
+      routeCheckError,
+      checkRoute,
+      routeBadgeClass
     };
   }
 };

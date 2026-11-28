@@ -35,10 +35,15 @@ from .auth_webauthn import (
     verify_authentication_assertion,
 )
 from .builder import (
+    DEFAULT_AI_DOMAIN_KEYWORDS,
+    DEFAULT_AI_EXACT_DOMAINS,
+    DEFAULT_AI_IP_CIDRS,
     DEFAULT_AI_PROXY_DOMAINS,
+    PREMIUM_GROUP_NAME,
     build_base64_config,
     build_clash_config,
     build_singbox_config,
+    evaluate_domain_route,
     extract_dynamic_groups,
 )
 from .db import get_db
@@ -385,6 +390,7 @@ async def auth_login(payload: LoginPayload, response: Response, db: Annotated[As
             "clash_terminal_port": user.clash_terminal_port,
             "custom_direct_domains": user.custom_direct_domains or "ying-qing.cn",
             "custom_proxy_domains": user.custom_proxy_domains or "",
+            "custom_premium_domains": user.custom_premium_domains or "",
             "custom_rules": user.custom_rules or ""
         }
     }
@@ -419,6 +425,7 @@ async def auth_me(user: Annotated[User, Depends(get_current_user)], db: Annotate
         "clash_terminal_port": user.clash_terminal_port,
         "custom_direct_domains": user.custom_direct_domains or "ying-qing.cn",
         "custom_proxy_domains": user.custom_proxy_domains or "",
+        "custom_premium_domains": user.custom_premium_domains or "",
         "custom_rules": user.custom_rules or "",
         "passkeys_count": len(passkeys),
         "oauth_provider": user.oauth_provider,
@@ -819,6 +826,7 @@ class UserSettingsPayload(BaseModel):
     clash_terminal_port: str | None = None
     custom_direct_domains: str | None = None
     custom_proxy_domains: str | None = None
+    custom_premium_domains: str | None = None
     custom_rules: str | None = None
 
 @router.post("/api/user/settings", summary="保存当前用户专属订阅偏好")
@@ -839,6 +847,8 @@ async def update_user_settings(
         user.custom_direct_domains = payload.custom_direct_domains.strip()
     if payload.custom_proxy_domains is not None:
         user.custom_proxy_domains = payload.custom_proxy_domains.strip()
+    if payload.custom_premium_domains is not None:
+        user.custom_premium_domains = payload.custom_premium_domains.strip()
     if payload.custom_rules is not None:
         user.custom_rules = payload.custom_rules.strip()
     await db.commit()
@@ -1556,6 +1566,49 @@ async def admin_refresh_source(
 
 # ==================== 下游订阅分发端点 (多用户订阅隔离与客户端直连) ====================
 
+def _parse_domain_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in raw.replace("\n", ",").replace(";", ",").split(","):
+        cleaned = item.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+    return result
+
+
+def _parse_rule_lines(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [line.strip() for line in raw.splitlines() if line.strip() and not line.strip().startswith("#")]
+
+
+def _collect_effective_routing_parts(user: User, settings: dict[str, str]) -> dict[str, Any]:
+    try:
+        mixed_port = int(user.clash_mixed_port)
+    except (ValueError, TypeError):
+        mixed_port = 7897
+
+    user_direct_raw = user.custom_direct_domains if user.custom_direct_domains is not None else settings.get("custom_direct_domains", "ying-qing.cn")
+    user_proxy_raw = user.custom_proxy_domains if user.custom_proxy_domains is not None else settings.get("custom_proxy_domains", "")
+    user_premium_raw = user.custom_premium_domains if user.custom_premium_domains is not None else ""
+    user_rules_raw = user.custom_rules if user.custom_rules is not None else settings.get("custom_rules", "")
+
+    return {
+        "mixed_port": mixed_port,
+        "admin_direct": _parse_domain_list(settings.get("admin_direct_domains", "")),
+        "user_direct": _parse_domain_list(user_direct_raw),
+        "admin_proxy": _parse_domain_list(settings.get("admin_proxy_domains", "")),
+        "user_proxy": _parse_domain_list(user_proxy_raw),
+        "admin_premium": _parse_domain_list(settings.get("admin_premium_domains", "")),
+        "user_premium": _parse_domain_list(user_premium_raw),
+        "admin_rules": _parse_rule_lines(settings.get("admin_rules", "")),
+        "user_rules": _parse_rule_lines(user_rules_raw),
+    }
+
+
 @router.head("/c/{token}", include_in_schema=False)
 @router.get("/c/{token}", summary="基于专属安全令牌的统一订阅调度端点")
 async def export_subscription(
@@ -1632,43 +1685,18 @@ async def export_subscription(
 
     # 用户个性化卡片标题与端口
     display_profile_title = name or title or matched_user.subscription_title
-    mixed_port = matched_user.clash_mixed_port
     terminal_port = matched_user.clash_terminal_port
 
     # 用户级 / 全局分流规则与直连域名 (最高优先级)
-    user_direct_raw = (
-        matched_user.custom_direct_domains
-        if matched_user.custom_direct_domains is not None
-        else settings.get("custom_direct_domains", "ying-qing.cn")
-    )
-    direct_domains = [d.strip() for d in (settings.get("admin_direct_domains", "") + "," + (user_direct_raw or "")).replace("\n", ",").replace(";", ",").split(",") if d.strip()]
-
-    user_proxy_raw = (
-        matched_user.custom_proxy_domains
-        if matched_user.custom_proxy_domains is not None
-        else settings.get("custom_proxy_domains", "")
-    )
-    proxy_domains = [d.strip() for d in (settings.get("admin_proxy_domains", "") + "," + (user_proxy_raw or "")).replace("\n", ",").replace(";", ",").split(",") if d.strip()]
-
-    premium_domains = [
-        d.strip()
-        for d in settings.get("admin_premium_domains", "").replace("\n", ",").replace(";", ",").split(",")
-        if d.strip()
-    ]
-
-    user_rules_raw = (
-        matched_user.custom_rules
-        if matched_user.custom_rules is not None
-        else settings.get("custom_rules", "")
-    )
-    custom_rules_list = [r.strip() for r in (settings.get("admin_rules", "") + "\n" + (user_rules_raw or "")).splitlines() if r.strip() and not r.strip().startswith("#")]
+    routing_parts = _collect_effective_routing_parts(matched_user, settings)
+    direct_domains = [*routing_parts["admin_direct"], *routing_parts["user_direct"]]
+    proxy_domains = [*routing_parts["admin_proxy"], *routing_parts["user_proxy"]]
+    premium_domains = [*routing_parts["admin_premium"], *routing_parts["user_premium"]]
+    custom_rules_list = [*routing_parts["admin_rules"], *routing_parts["user_rules"]]
 
     # 构建对应内核配置
     if final_target == "clash":
-        try:
-            m_port = int(mixed_port)
-        except (ValueError, TypeError):
-            m_port = 7897
+        m_port = routing_parts["mixed_port"]
         try:
             t_port = int(terminal_port)
         except (ValueError, TypeError):
@@ -1725,6 +1753,7 @@ class SettingsPayload(BaseModel):
     clash_terminal_port: str | None = None
     custom_direct_domains: str | None = None
     custom_proxy_domains: str | None = None
+    custom_premium_domains: str | None = None
     custom_rules: str | None = None
 
 @router.get("/api/settings", summary="获取当前用户设置")
@@ -1745,6 +1774,7 @@ async def get_settings(user: Annotated[User, Depends(get_current_user)], db: Ann
         if user.custom_proxy_domains is not None
         else settings.get("custom_proxy_domains", "")
     )
+    premium_domains = user.custom_premium_domains or ""
     custom_rules = (
         user.custom_rules
         if user.custom_rules is not None
@@ -1762,6 +1792,7 @@ async def get_settings(user: Annotated[User, Depends(get_current_user)], db: Ann
         "clash_terminal_port": t_port,
         "custom_direct_domains": direct_domains,
         "custom_proxy_domains": proxy_domains,
+        "custom_premium_domains": premium_domains,
         "custom_rules": custom_rules
     }
 
@@ -1792,12 +1823,92 @@ async def update_settings(
     if payload.custom_proxy_domains is not None:
         updates["custom_proxy_domains"] = payload.custom_proxy_domains.strip()
         user.custom_proxy_domains = payload.custom_proxy_domains.strip()
+    if payload.custom_premium_domains is not None:
+        updates["custom_premium_domains"] = payload.custom_premium_domains.strip()
+        user.custom_premium_domains = payload.custom_premium_domains.strip()
     if payload.custom_rules is not None:
         updates["custom_rules"] = payload.custom_rules.strip()
         user.custom_rules = payload.custom_rules.strip()
 
     await db.commit()
     return {"status": "success", "message": "Settings updated"}
+
+
+async def _user_has_premium_nodes(user: User, db: AsyncSession) -> bool:
+    stmt = (
+        select(Node.id)
+        .join(Source, Node.source_id == Source.id)
+        .where(
+            Source.enabled.is_(True),
+            Source.deleted_at.is_(None),
+            Source.tier == "premium",
+            visible_sources_condition(user, exclude_user_disabled=True),
+        )
+        .limit(1)
+    )
+    return (await db.scalar(stmt)) is not None
+
+
+@router.get("/api/routing/overview", summary="获取当前用户生效的分流规则速查清单")
+async def get_routing_overview(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    settings = await get_system_settings(db)
+    parts = _collect_effective_routing_parts(user, settings)
+    has_premium = await _user_has_premium_nodes(user, db)
+    return {
+        "main_group_name": f"[{parts['mixed_port']}] 主出站",
+        "premium_group_name": PREMIUM_GROUP_NAME,
+        "has_premium_nodes": has_premium,
+        "direct": {
+            "admin": parts["admin_direct"],
+            "user": parts["user_direct"],
+        },
+        "proxy": {
+            "admin": parts["admin_proxy"],
+            "user": parts["user_proxy"],
+        },
+        "premium": {
+            "admin": parts["admin_premium"],
+            "user": parts["user_premium"],
+            "default": list(DEFAULT_AI_PROXY_DOMAINS),
+            "default_exact": list(DEFAULT_AI_EXACT_DOMAINS),
+            "default_keywords": list(DEFAULT_AI_DOMAIN_KEYWORDS),
+            "default_ip_cidrs": list(DEFAULT_AI_IP_CIDRS),
+        },
+        "custom_rules": {
+            "admin": parts["admin_rules"],
+            "user": parts["user_rules"],
+        },
+    }
+
+
+@router.get("/api/routing/check", summary="测试域名或网址在当前用户配置下的命中去向")
+async def check_domain_routing(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    query: Annotated[str, Query(description="要测试的域名、网址或 IP")] = "",
+):
+    settings = await get_system_settings(db)
+    parts = _collect_effective_routing_parts(user, settings)
+    has_premium = await _user_has_premium_nodes(user, db)
+    try:
+        return evaluate_domain_route(
+            query=query,
+            mixed_port=parts["mixed_port"],
+            has_premium_nodes=has_premium,
+            admin_direct_domains=parts["admin_direct"],
+            user_direct_domains=parts["user_direct"],
+            admin_proxy_domains=parts["admin_proxy"],
+            user_proxy_domains=parts["user_proxy"],
+            admin_premium_domains=parts["admin_premium"],
+            user_premium_domains=parts["user_premium"],
+            admin_rules=parts["admin_rules"],
+            user_rules=parts["user_rules"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/settings/regenerate-token", summary="重新生成安全哈希令牌")

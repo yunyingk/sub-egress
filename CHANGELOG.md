@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-11-29
+
+### Added
+- **Per-User `custom_premium_domains`**: Every user can now configure their own `精选高级` domains in personal subscription settings (`/api/settings`, `/api/user/settings`), isolated per account in Clash and Sing-box exports.
+- **Routing Overview & Domain Route Tester**: Added `/api/routing/overview` and `/api/routing/check`, along with an inline domain route tester on the homepage and a full routing lookup tab in the settings modal.
+- **Tailscale `fake-ip-filter` Bypass**: Included `+.tailscale.com`, `+.tailscale.io`, and `+.ts.net` in default Clash DNS `fake-ip-filter` so clients no longer require local override scripts.
+
+### Fixed
+- **Gemini Web Subdomains**: Added `geminiweb-pa.clients6.google.com`, `gemini.gstatic.com`, `bard.google.com`, `aisandbox-pa.googleapis.com`, `proactivebackend-pa.googleapis.com`, and `geller-pa.googleapis.com` to built-in `精选高级` AI domains so Gemini traffic does not split across normal `google.com` / `gstatic.com` rules.
+
 ## [0.7.0] - 2026-11-28
 
 ### Added

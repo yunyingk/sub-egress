@@ -21,13 +21,19 @@
         <div class="flex border-b border-slate-200 dark:border-slate-700 shrink-0">
           <button @click="activeTab = 'rules'" 
                   :class="{'border-sky-500 text-sky-600 dark:text-sky-400 font-bold': activeTab === 'rules', 'border-transparent text-slate-500': activeTab !== 'rules'}"
-                  class="pb-2.5 px-4 text-xs border-b-2 transition-all flex items-center gap-1.5">
+                  class="pb-2.5 px-4 text-xs border-b-2 transition-all flex items-center gap-1.5 cursor-pointer">
             <i class="fa-solid fa-route"></i>
             <span>直连与分流规则 (用户级)</span>
           </button>
+          <button @click="activeTab = 'lookup'" 
+                  :class="{'border-sky-500 text-sky-600 dark:text-sky-400 font-bold': activeTab === 'lookup', 'border-transparent text-slate-500': activeTab !== 'lookup'}"
+                  class="pb-2.5 px-4 text-xs border-b-2 transition-all flex items-center gap-1.5 cursor-pointer">
+            <i class="fa-solid fa-magnifying-glass-location"></i>
+            <span>分流清单速查</span>
+          </button>
           <button @click="activeTab = 'ports'" 
                   :class="{'border-sky-500 text-sky-600 dark:text-sky-400 font-bold': activeTab === 'ports', 'border-transparent text-slate-500': activeTab !== 'ports'}"
-                  class="pb-2.5 px-4 text-xs border-b-2 transition-all flex items-center gap-1.5">
+                  class="pb-2.5 px-4 text-xs border-b-2 transition-all flex items-center gap-1.5 cursor-pointer">
             <i class="fa-solid fa-network-wired"></i>
             <span>双端口与订阅参数</span>
           </button>
@@ -67,19 +73,38 @@
               </div>
             </div>
 
-            <!-- 2. 强制代理域名清单 -->
+            <!-- 2. 强制普通代理域名清单 -->
             <div>
               <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 强制走主代理域名 (Custom Proxy Domains)
               </label>
               <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
-                需要强制经由主出站代理分流的自定义海外域名（逗号或换行分隔）。
+                需要强制经由普通「主出站」分流的域名（可用来把系统内置高级域名拉回便宜节点，逗号或换行分隔）。
               </p>
               <input v-model="editSettings.custom_proxy_domains" type="text" placeholder="例如: huggingface.co, docker.io"
                      class="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-sky-500">
             </div>
 
-            <!-- 3. 自定义原生 Clash 分流规则注入 -->
+            <!-- 3. 我的精选高级域名清单 -->
+            <div class="p-3.5 rounded-xl bg-amber-50/60 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 space-y-2">
+              <div class="flex items-center justify-between">
+                <label class="block text-xs font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                  <i class="fa-solid fa-star text-amber-500"></i>
+                  <span>我的精选高级域名 (Custom Premium Domains)</span>
+                </label>
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200 font-bold">
+                  仅对本人订阅生效
+                </span>
+              </div>
+              <p class="text-[11px] text-amber-800/90 dark:text-amber-300/80 leading-relaxed">
+                追加你想额外走自己「精选高级」线路的域名（每行一个或逗号分隔）。留空则沿用系统内置 AI 域名与平台全局配置。
+              </p>
+              <textarea v-model="editSettings.custom_premium_domains" rows="3"
+                        placeholder="例如:&#10;sora.com&#10;manus.im"
+                        class="w-full px-3 py-2 text-xs font-mono rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-amber-500"></textarea>
+            </div>
+
+            <!-- 4. 自定义原生 Clash 分流规则注入 -->
             <div>
               <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 原生 Clash 自定义分流规则注入 (Custom Rules Inject)
@@ -90,6 +115,110 @@
               <textarea v-model="editSettings.custom_rules" rows="3" 
                         placeholder="例如:&#10;DOMAIN-KEYWORD,google,__MAIN_PROXY__&#10;DOMAIN-SUFFIX,openai.com,__PREMIUM_PROXY__&#10;IP-CIDR,192.168.100.0/24,DIRECT"
                         class="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-sky-500"></textarea>
+            </div>
+          </div>
+
+          <!-- TAB 2: 当前分流清单速查与域名测试 -->
+          <div v-else-if="activeTab === 'lookup'" class="space-y-4">
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <i class="fa-solid fa-flask text-sky-500"></i>
+                  <span>域名分流速测</span>
+                </span>
+                <span v-if="overview"
+                      :class="overview.has_premium_nodes ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800' : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'"
+                      class="px-2 py-0.5 text-[10px] font-medium rounded-full border">
+                  {{ overview.has_premium_nodes ? '已接入精选高级节点' : '当前无精选高级节点（将自动回落主出站）' }}
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <input v-model="routeQuery" @keyup.enter="runRouteCheck" type="text"
+                       placeholder="输入任意域名或网址，如 gemini.google.com / youtube.com"
+                       class="flex-1 px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-sky-500">
+                <button type="button" @click="runRouteCheck" :disabled="checkingRoute || !routeQuery.trim()"
+                        class="px-3.5 py-2 text-xs font-bold rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition cursor-pointer disabled:opacity-50 shrink-0">
+                  {{ checkingRoute ? '检测中...' : '测一下' }}
+                </button>
+              </div>
+              <div v-if="routeCheckError" class="text-[11px] text-rose-600 dark:text-rose-400">{{ routeCheckError }}</div>
+              <div v-if="routeResult" class="p-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-1.5 text-xs">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="font-mono text-slate-700 dark:text-slate-200 font-semibold">{{ routeResult.normalized }}</span>
+                  <span :class="categoryBadgeClass(routeResult.category)" class="px-2 py-0.5 text-[11px] font-bold rounded-md border">
+                    {{ routeResult.target_group }}
+                  </span>
+                </div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400">
+                  来源：<strong>{{ routeResult.source }}</strong> · 命中规则：<code class="font-mono text-slate-700 dark:text-slate-300">{{ routeResult.matched_rule }}</code>
+                </div>
+                <div v-if="routeResult.effective_note" class="text-[11px] text-amber-700 dark:text-amber-300">
+                  {{ routeResult.effective_note }}
+                </div>
+              </div>
+              <p class="text-[10px] text-slate-400">速查与测试基于已保存生效的配置；若刚修改了规则，请先点击下方「保存配置」。</p>
+            </div>
+
+            <div v-if="loadingOverview" class="p-6 text-center text-xs text-slate-400">
+              <i class="fa-solid fa-circle-notch fa-spin mr-1"></i> 正在加载当前账号生效的分流清单...
+            </div>
+            <div v-else-if="overview" class="space-y-3 text-xs">
+              <!-- 精选高级域名清单 -->
+              <div class="p-3.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/50 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                    <i class="fa-solid fa-star text-amber-500"></i>
+                    <span>走「{{ overview.premium_group_name }}」的域名</span>
+                  </span>
+                  <span class="text-[10px] text-amber-700 dark:text-amber-400 font-mono">
+                    我的 {{ overview.premium.user.length }} · 平台 {{ overview.premium.admin.length }} · 内置 {{ overview.premium.default.length }}
+                  </span>
+                </div>
+                <div v-if="overview.premium.user.length" class="space-y-1">
+                  <div class="text-[11px] font-semibold text-amber-800 dark:text-amber-300">我追加的：</div>
+                  <div class="flex flex-wrap gap-1.5">
+                    <span v-for="d in overview.premium.user" :key="'up-' + d" class="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 font-mono text-[11px]">{{ d }}</span>
+                  </div>
+                </div>
+                <div v-if="overview.premium.admin.length" class="space-y-1">
+                  <div class="text-[11px] font-semibold text-amber-800 dark:text-amber-300">平台全局追加：</div>
+                  <div class="flex flex-wrap gap-1.5">
+                    <span v-for="d in overview.premium.admin" :key="'ap-' + d" class="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-slate-700 dark:text-slate-300 font-mono text-[11px]">{{ d }}</span>
+                  </div>
+                </div>
+                <div>
+                  <button type="button" @click="showDefaultPremiumList = !showDefaultPremiumList" class="text-[11px] text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1 cursor-pointer">
+                    <i class="fa-solid text-[10px]" :class="showDefaultPremiumList ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
+                    <span>系统内置 AI / 高风控域名（{{ overview.premium.default.length }} 个后缀）</span>
+                  </button>
+                  <div v-if="showDefaultPremiumList" class="mt-1.5 p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-amber-200/60 dark:border-amber-800/40 font-mono text-[10px] text-slate-600 dark:text-slate-300 leading-relaxed max-h-32 overflow-y-auto space-y-1">
+                    <div>{{ overview.premium.default.join(', ') }}</div>
+                    <div class="text-slate-400">精确/关键词/IP：{{ [...overview.premium.default_exact, ...overview.premium.default_keywords, ...overview.premium.default_ip_cidrs].join(', ') }}</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 直连与主出站覆盖 -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="p-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-800/50 space-y-1.5">
+                  <div class="font-bold text-emerald-900 dark:text-emerald-200">强制直连 (DIRECT)</div>
+                  <div class="flex flex-wrap gap-1">
+                    <span v-for="d in [...overview.direct.admin, ...overview.direct.user]" :key="'dir-' + d" class="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 font-mono text-[10px] text-emerald-800 dark:text-emerald-300">{{ d }}</span>
+                    <span v-if="!overview.direct.admin.length && !overview.direct.user.length" class="text-[11px] text-slate-400">无额外域名（仅局域网与 CN 直连）</span>
+                  </div>
+                </div>
+                <div class="p-3 rounded-xl bg-sky-50/50 dark:bg-sky-950/20 border border-sky-200/70 dark:border-sky-800/50 space-y-1.5">
+                  <div class="font-bold text-sky-900 dark:text-sky-200">强制走 {{ overview.main_group_name }}</div>
+                  <div class="flex flex-wrap gap-1">
+                    <span v-for="d in [...overview.proxy.admin, ...overview.proxy.user]" :key="'prx-' + d" class="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 font-mono text-[10px] text-sky-800 dark:text-sky-300">{{ d }}</span>
+                    <span v-if="!overview.proxy.admin.length && !overview.proxy.user.length" class="text-[11px] text-slate-400">未配置额外覆盖（其余海外流量默认走主出站）</span>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="overview.custom_rules.admin.length || overview.custom_rules.user.length" class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 dark:text-slate-400">
+                已注入自定义原生规则：我的 {{ overview.custom_rules.user.length }} 条 · 平台 {{ overview.custom_rules.admin.length }} 条（可在上方「域名分流速测」中直接验证命中）。
+              </div>
             </div>
           </div>
 
@@ -196,15 +325,68 @@ export default {
   props: {
     visible: { type: Boolean, default: false },
     settings: { type: Object, required: true },
-    saving: { type: Boolean, default: false }
+    saving: { type: Boolean, default: false },
+    initialTab: { type: String, default: 'rules' },
+    routingRefreshKey: { type: Number, default: 0 }
   },
   emits: ['close', 'save', 'regenerateToken'],
   setup(props, { emit }) {
-    const activeTab = ref('rules'); // 默认展示用户最关心的分流规则配置
+    const activeTab = ref(props.initialTab || 'rules');
     const editSettings = ref({});
+    const overview = ref(null);
+    const loadingOverview = ref(false);
+    const showDefaultPremiumList = ref(false);
+    const routeQuery = ref('');
+    const checkingRoute = ref(false);
+    const routeResult = ref(null);
+    const routeCheckError = ref('');
+
+    const fetchOverview = async () => {
+      loadingOverview.value = true;
+      try {
+        const res = await fetch('/api/routing/overview', { credentials: 'include' });
+        if (res.ok) {
+          overview.value = await res.json();
+        }
+      } catch (e) {
+        console.debug('Failed to fetch routing overview', e);
+      } finally {
+        loadingOverview.value = false;
+      }
+    };
+
+    const runRouteCheck = async () => {
+      const q = (routeQuery.value || '').trim();
+      if (!q || checkingRoute.value) return;
+      checkingRoute.value = true;
+      routeCheckError.value = '';
+      try {
+        const res = await fetch(`/api/routing/check?query=${encodeURIComponent(q)}`, { credentials: 'include' });
+        const data = await res.json();
+        if (!res.ok) {
+          routeCheckError.value = data.detail || '检测失败';
+          routeResult.value = null;
+        } else {
+          routeResult.value = data;
+        }
+      } catch (e) {
+        routeCheckError.value = '网络异常，检测失败';
+      } finally {
+        checkingRoute.value = false;
+      }
+    };
+
+    const categoryBadgeClass = (category) => {
+      if (category === 'premium') return 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800';
+      if (category === 'direct') return 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800';
+      if (category === 'reject') return 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800';
+      if (category === 'main') return 'bg-sky-100 text-sky-800 border-sky-300 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800';
+      return 'bg-indigo-100 text-indigo-800 border-indigo-300 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-800';
+    };
 
     watch(() => props.visible, (val) => {
       if (val) {
+        activeTab.value = props.initialTab || 'rules';
         const copy = JSON.parse(JSON.stringify(props.settings || {}));
         if (!copy.clash_mixed_port) copy.clash_mixed_port = '7897';
         if (!copy.clash_terminal_port) copy.clash_terminal_port = '7898';
@@ -212,8 +394,25 @@ export default {
           copy.custom_direct_domains = 'ying-qing.cn';
         }
         if (copy.custom_proxy_domains === undefined) copy.custom_proxy_domains = '';
+        if (copy.custom_premium_domains === undefined) copy.custom_premium_domains = '';
         if (copy.custom_rules === undefined) copy.custom_rules = '';
         editSettings.value = copy;
+        if (activeTab.value === 'lookup') {
+          fetchOverview();
+        }
+      }
+    });
+
+    watch(activeTab, (tab) => {
+      if (tab === 'lookup' && props.visible) {
+        fetchOverview();
+      }
+    });
+
+    watch(() => props.routingRefreshKey, () => {
+      if (props.visible && activeTab.value === 'lookup') {
+        fetchOverview();
+        if (routeQuery.value.trim()) runRouteCheck();
       }
     });
 
@@ -236,6 +435,15 @@ export default {
     return {
       activeTab,
       editSettings,
+      overview,
+      loadingOverview,
+      showDefaultPremiumList,
+      routeQuery,
+      checkingRoute,
+      routeResult,
+      routeCheckError,
+      runRouteCheck,
+      categoryBadgeClass,
       handleGenerate,
       handleSave
     };

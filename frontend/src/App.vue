@@ -105,7 +105,7 @@
         :version="appVersion"
         :syncing="syncing"
         :current-user="currentUser"
-        @open-settings="showSettingsModal = true" 
+        @open-settings="openSettingsModal('rules')" 
         @open-security="showSecurityModal = true"
         @open-admin="navigateAdmin"
         @refresh-all="refreshAll" 
@@ -142,8 +142,10 @@
         <div class="lg:col-span-6">
           <OutboundFeed 
             :settings="settings"
+            :routing-refresh-key="routingRefreshKey"
             v-model:selected-target="selectedTarget"
-            @open-settings="showSettingsModal = true"
+            @open-settings="openSettingsModal('rules')"
+            @open-lookup="openSettingsModal('lookup')"
             @token-reset="applySubscriptionToken"
           />
         </div>
@@ -157,6 +159,8 @@
         :visible="showSettingsModal"
         :settings="settings"
         :saving="savingSettings"
+        :initial-tab="settingsInitialTab"
+        :routing-refresh-key="routingRefreshKey"
         @close="showSettingsModal = false"
         @save="saveSettings"
       />
@@ -254,12 +258,19 @@ export default {
 
     // 模态弹窗状态
     const showSettingsModal = ref(false);
+    const settingsInitialTab = ref('rules');
+    const routingRefreshKey = ref(0);
     const showSecurityModal = ref(false);
     const showAdminModal = ref(false);
     const showAddModal = ref(false);
     const savingSettings = ref(false);
     const creatingSource = ref(false);
     const globalNotification = ref(null);
+
+    const openSettingsModal = (tab = 'rules') => {
+      settingsInitialTab.value = tab;
+      showSettingsModal.value = true;
+    };
 
     const settings = ref({
       sub_hash_token: '',
@@ -268,7 +279,11 @@ export default {
       write_api_token: '',
       subscription_title: 'sub-egress',
       clash_mixed_port: '7897',
-      clash_terminal_port: '7898'
+      clash_terminal_port: '7898',
+      custom_direct_domains: 'ying-qing.cn',
+      custom_proxy_domains: '',
+      custom_premium_domains: '',
+      custom_rules: ''
     });
 
     // 服务端下发版本号
@@ -301,6 +316,9 @@ export default {
           }
           if (currentUser.value.custom_proxy_domains !== undefined) {
             settings.value.custom_proxy_domains = currentUser.value.custom_proxy_domains;
+          }
+          if (currentUser.value.custom_premium_domains !== undefined) {
+            settings.value.custom_premium_domains = currentUser.value.custom_premium_domains;
           }
           if (currentUser.value.custom_rules !== undefined) {
             settings.value.custom_rules = currentUser.value.custom_rules;
@@ -401,6 +419,7 @@ export default {
         const response = await fetch(`/api/sources/${id}`, { method: 'DELETE' });
         if (!response.ok) throw new Error('删除失败');
         await Promise.all([fetchSources(), fetchNodes()]);
+        routingRefreshKey.value += 1;
       } catch (e) {
         console.error(`Failed to delete source ${id}`, e);
       }
@@ -414,6 +433,7 @@ export default {
         });
         if (res.ok) {
           await Promise.all([fetchSources(), fetchNodes()]);
+          routingRefreshKey.value += 1;
         }
       } catch (e) {
         console.error('Failed to toggle shared source', e);
@@ -431,6 +451,7 @@ export default {
         });
         if (res.ok) {
           await Promise.all([fetchSources(), fetchNodes()]);
+          routingRefreshKey.value += 1;
         }
       } catch (e) {
         console.error('Failed to toggle source tier', e);
@@ -448,6 +469,7 @@ export default {
         if (res.ok) {
           showAddModal.value = false;
           await Promise.all([fetchSources(), fetchNodes()]);
+          routingRefreshKey.value += 1;
         }
       } catch (e) {
         console.error('Failed to create source', e);
@@ -460,7 +482,7 @@ export default {
       savingSettings.value = true;
       try {
         const personalSettings = Object.fromEntries(
-          ['subscription_title', 'clash_mixed_port', 'clash_terminal_port', 'custom_direct_domains', 'custom_proxy_domains', 'custom_rules']
+          ['subscription_title', 'clash_mixed_port', 'clash_terminal_port', 'custom_direct_domains', 'custom_proxy_domains', 'custom_premium_domains', 'custom_rules']
             .filter((key) => newSettings[key] !== undefined)
             .map((key) => [key, newSettings[key]])
         );
@@ -476,6 +498,7 @@ export default {
           }
           showSettingsModal.value = false;
           await fetchCurrentUser();
+          routingRefreshKey.value += 1;
         }
       } catch (e) {
         console.error('Failed to save settings', e);
@@ -546,6 +569,9 @@ export default {
       selectedTarget,
       settings,
       showSettingsModal,
+      settingsInitialTab,
+      routingRefreshKey,
+      openSettingsModal,
       showSecurityModal,
       showAdminModal,
       savingSettings,
