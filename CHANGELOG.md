@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-11-29
+
+### Added
+- **Sync Retry & Configurable Interval**: Added automatic retry with backoff (`2s`, `5s`) for transient upstream subscription errors (`429`, `5xx`, timeouts) and configurable `SYNC_INTERVAL_MINUTES` defaulting to `120` minutes (2 hours) instead of 30 minutes.
+- **Detailed Source Status & Error Banner**: Source cards now distinguish `正常`, `同步中`, `待同步`, and `异常`, showing the exact `error_message` while reassuring users that previously synced nodes remain active.
+- **Default-Masked Subscription URL**: Masked `/c/<token>` in the homepage subscription box by default with an eye toggle (`显示` / `隐藏`) to prevent accidental token exposure in screenshots while keeping copy and QR actions working normally.
+
+### Changed
+- **Metadata-Only Source Edits**: Updating source `name`, `tier`, `enabled`, `share_scope`, or `granted_user_ids` no longer triggers unnecessary remote subscription fetches when `url` and `raw_content` are unchanged.
+
 ## [0.8.0] - 2026-11-29
 
 ### Added

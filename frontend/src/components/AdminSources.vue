@@ -97,9 +97,10 @@
                   <i class="fa-solid" :class="src.share_scope === 'selected' ? 'fa-user-check text-[10px]' : 'fa-users text-[10px]'"></i>
                   {{ src.share_scope === 'selected' ? `白名单 · ${(src.granted_user_ids || []).length} 人` : '全员可见' }}
                 </span>
-                <span :class="src.status === 'healthy' ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-800' : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-800'"
-                      class="px-2 py-0.5 text-xs rounded border font-mono">
-                  {{ src.status === 'healthy' ? '正常' : '异常' }}
+                <span :class="statusBadgeClass(src.status)"
+                      class="px-2 py-0.5 text-xs rounded border font-mono inline-flex items-center gap-1">
+                  <i v-if="src.status === 'updating'" class="fa-solid fa-circle-notch fa-spin text-[10px]"></i>
+                  <span>{{ statusLabel(src.status) }}</span>
                 </span>
                 <span class="text-xs text-slate-500 dark:text-slate-400 font-mono bg-white dark:bg-slate-700 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-600">
                   {{ src.node_count }} 节点
@@ -117,6 +118,10 @@
               </div>
               <div class="text-xs font-mono text-slate-500 dark:text-slate-400 truncate" :title="src.url">
                 {{ maskUrl(src.url) }}
+              </div>
+              <div v-if="src.status === 'error'" class="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-[11px] text-rose-700 dark:text-rose-300 flex items-start gap-1.5">
+                <i class="fa-solid fa-triangle-exclamation mt-0.5 shrink-0"></i>
+                <span>同步异常：{{ src.error_message || '拉取上游订阅失败' }}（仍保留上次已同步的 {{ src.node_count || 0 }} 个节点）</span>
               </div>
             </div>
 
@@ -548,9 +553,25 @@ export default {
       fetchUsers();
     });
 
+    const statusLabel = (st) => {
+      if (st === 'healthy') return '正常';
+      if (st === 'updating') return '同步中';
+      if (st === 'pending') return '待同步';
+      return '异常';
+    };
+
+    const statusBadgeClass = (st) => {
+      if (st === 'healthy') return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-800';
+      if (st === 'updating') return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/80 dark:text-sky-300 dark:border-sky-800';
+      if (st === 'pending') return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+      return 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-800';
+    };
+
     return {
       sources,
       users,
+      statusLabel,
+      statusBadgeClass,
       loading,
       saving,
       scope,

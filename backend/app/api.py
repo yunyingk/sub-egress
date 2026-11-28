@@ -1651,14 +1651,19 @@ async def admin_update_source(
     if payload.is_shared is not None and not payload.is_shared:
         raise HTTPException(status_code=400, detail="平台共享源不可擅自变更为私有源")
 
+    needs_sync = False
     if payload.name is not None:
         src.name = payload.name.strip()
     if payload.url is not None:
-        src.url = payload.url.strip()
+        new_url = payload.url.strip()
+        if new_url != src.url:
+            src.url = new_url
+            needs_sync = True
     if payload.enabled is not None:
         src.enabled = payload.enabled
-    if payload.raw_content is not None:
+    if payload.raw_content is not None and payload.raw_content != src.raw_content:
         src.raw_content = payload.raw_content
+        needs_sync = True
     if payload.tier is not None:
         new_tier = _normalize_tier(payload.tier)
         if new_tier != src.tier:
@@ -1674,7 +1679,8 @@ async def admin_update_source(
         await _sync_source_grants(db, src.id, payload.granted_user_ids)
 
     await db.commit()
-    await sync_single_source(src.id, db)
+    if needs_sync:
+        await sync_single_source(src.id, db)
     return {"status": "success"}
 
 @router.delete("/api/admin/sources/{source_id}", summary="管理员删除共享源")
@@ -2301,14 +2307,19 @@ async def update_source(
     if src.owner_user_id != user.id:
         raise HTTPException(status_code=403, detail="无权修改他人所属的私有节点源")
 
+    needs_sync = False
     if payload.name is not None:
         src.name = payload.name.strip()
     if payload.url is not None:
-        src.url = payload.url.strip()
+        new_url = payload.url.strip()
+        if new_url != src.url:
+            src.url = new_url
+            needs_sync = True
     if payload.enabled is not None:
         src.enabled = payload.enabled
-    if payload.raw_content is not None:
+    if payload.raw_content is not None and payload.raw_content != src.raw_content:
         src.raw_content = payload.raw_content
+        needs_sync = True
     if payload.tier is not None:
         new_tier = _normalize_tier(payload.tier)
         if new_tier != src.tier:
@@ -2318,7 +2329,8 @@ async def update_source(
             )
 
     await db.commit()
-    await sync_single_source(src.id, db)
+    if needs_sync:
+        await sync_single_source(src.id, db)
     return {"status": "success"}
 
 @router.delete("/api/sources/{source_id}", summary="用户删除个人私有节点源")

@@ -68,9 +68,18 @@
             </span>
           </div>
 
-          <!-- 完整的哈希订阅 URL 容器 -->
-          <div class="p-3 bg-slate-50 dark:bg-slate-900/90 rounded-lg border border-slate-200 dark:border-slate-700/80 font-mono text-xs text-slate-800 dark:text-slate-200 break-all select-all flex items-center justify-between gap-2 shadow-inner">
-            <span class="overflow-x-auto py-1">{{ activeSubscriptionUrl }}</span>
+          <!-- 完整的哈希订阅 URL 容器（默认脱敏隐藏令牌，可点击显示） -->
+          <div class="p-3 bg-slate-50 dark:bg-slate-900/90 rounded-lg border border-slate-200 dark:border-slate-700/80 font-mono text-xs text-slate-800 dark:text-slate-200 break-all flex items-center justify-between gap-2 shadow-inner">
+            <span class="overflow-x-auto py-1" :class="showSubscriptionUrl ? 'select-all' : 'select-none text-slate-500 dark:text-slate-400'">
+              {{ showSubscriptionUrl ? activeSubscriptionUrl : maskedSubscriptionUrl }}
+            </span>
+            <button type="button"
+                    @click="showSubscriptionUrl = !showSubscriptionUrl"
+                    :title="showSubscriptionUrl ? '隐藏完整订阅链接' : '显示完整订阅链接'"
+                    class="px-2 py-1 text-[11px] font-sans font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition shrink-0 inline-flex items-center gap-1 cursor-pointer">
+              <i class="fa-solid" :class="showSubscriptionUrl ? 'fa-eye-slash' : 'fa-eye'"></i>
+              <span>{{ showSubscriptionUrl ? '隐藏' : '显示' }}</span>
+            </button>
           </div>
 
           <!-- 操作按钮组 (复制链接 / 悬浮扫码二维码 / 新标签页预览) -->
@@ -245,6 +254,7 @@ export default {
   emits: ['update:selectedTarget', 'openSettings', 'openLookup', 'tokenReset'],
   setup(props, { emit }) {
     const copied = ref(false);
+    const showSubscriptionUrl = ref(false);
     const showQr = ref(false);
     const qrMode = ref('url');
     const qrWrapperRef = ref(null);
@@ -293,6 +303,10 @@ export default {
         target: props.selectedTarget,
         customName: customName.value
       });
+    });
+
+    const maskedSubscriptionUrl = computed(() => {
+      return (activeSubscriptionUrl.value || '').replace(/(\/c\/)[^/?#]+/, '$1••••••••••••');
     });
 
     const qrPayload = computed(() => {
@@ -421,6 +435,7 @@ export default {
 
     return {
       copied,
+      showSubscriptionUrl,
       showQr,
       qrWrapperRef,
       qrContainerRef,
@@ -432,6 +447,7 @@ export default {
       onNameChange,
       defaultPlaceholder,
       activeSubscriptionUrl,
+      maskedSubscriptionUrl,
       qrPayload,
       formatExt,
       toggleQr,

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import re
 import time
 from datetime import UTC, datetime
@@ -16,7 +17,48 @@ from .parsers.singbox import parse_singbox_json
 from .parsers.uri import parse_subscription_text
 
 DEFAULT_UA = "clash.meta/v1.19.29"
+TRANSIENT_HTTP_STATUSES = {429, 500, 502, 503, 504}
 logger = logging.getLogger(__name__)
+
+
+def get_sync_interval_seconds() -> int:
+    raw = os.getenv("SYNC_INTERVAL_MINUTES", "120").strip()
+    try:
+        minutes = int(raw)
+    except ValueError:
+        minutes = 120
+    minutes = max(5, min(minutes, 1440))
+    return minutes * 60
+
+
+async def _fetch_remote_subscription(
+    url: str,
+    *,
+    max_attempts: int = 3,
+    backoff_seconds: tuple[float, ...] = (2.0, 5.0),
+) -> tuple[str, str | None]:
+    last_exc: Exception | None = None
+    for attempt in range(max_attempts):
+        try:
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+                resp = await client.get(url, headers={"User-Agent": DEFAULT_UA})
+                if resp.status_code == 200:
+                    userinfo = resp.headers.get("subscription-userinfo") or resp.headers.get("Subscription-Userinfo")
+                    return resp.text, userinfo
+                if resp.status_code in TRANSIENT_HTTP_STATUSES:
+                    last_exc = ValueError(f"HTTP Status {resp.status_code}")
+                else:
+                    raise ValueError(f"HTTP Status {resp.status_code}")
+        except (httpx.HTTPError, TimeoutError, OSError) as exc:
+            last_exc = exc
+
+        if attempt < max_attempts - 1:
+            delay = backoff_seconds[min(attempt, len(backoff_seconds) - 1)]
+            await asyncio.sleep(delay)
+
+    if last_exc is not None:
+        raise last_exc
+    raise ValueError("Remote subscription fetch failed")
 
 def parse_userinfo_header(header_val: str) -> dict[str, int | None]:
     info: dict[str, int | None] = {
@@ -86,14 +128,7 @@ async def sync_single_source(source_id: int, session: AsyncSession) -> bool:
         elif source.url.startswith("anytls://"):
             content = source.url
         else:
-            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-                resp = await client.get(source.url, headers={"User-Agent": DEFAULT_UA})
-                if resp.status_code != 200:
-                    raise ValueError(f"HTTP Status {resp.status_code}")
-                content = resp.text
-                
-                # Check subscription traffic info header
-                userinfo_header = resp.headers.get("subscription-userinfo") or resp.headers.get("Subscription-Userinfo")
+            content, userinfo_header = await _fetch_remote_subscription(source.url)
 
         # Try Clash YAML first, then Sing-box JSON, then URI/Base64
         raw_nodes = parse_clash_yaml(content)
@@ -190,6 +225,7 @@ async def sync_single_source(source_id: int, session: AsyncSession) -> bool:
         return True
 
     except Exception as e:
+        logger.warning("Source sync failed (source_id=%s, error_type=%s, detail=%s)", source_id, type(e).__name__, str(e)[:120])
         await session.rollback()
         await session.execute(
             update(Source).where(Source.id == source_id, Source.deleted_at.is_(None))
@@ -216,8 +252,7 @@ async def background_sync_worker():
             await sync_all_sources()
         except Exception as exc:
             logger.warning("Background synchronization failed (error=%s)", type(exc).__name__)
-        # Refresh every 30 minutes
-        await asyncio.sleep(1800)
+        await asyncio.sleep(get_sync_interval_seconds())
 
 
 # ==================== 后端定时巡检与延迟测速工作者 ====================
