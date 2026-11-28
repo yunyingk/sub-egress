@@ -43,6 +43,14 @@
             <span>第三方登录</span>
             <span v-if="user.oauth_provider" class="w-2 h-2 rounded-full bg-emerald-500"></span>
           </button>
+
+          <button @click="openTokensTab"
+                  :class="{'border-sky-500 text-sky-600 dark:text-sky-400 font-semibold': activeTab === 'tokens', 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300': activeTab !== 'tokens'}"
+                  class="pb-2.5 px-3.5 text-xs sm:text-sm border-b-2 transition-all flex items-center gap-1.5 cursor-pointer">
+            <i class="fa-solid fa-terminal"></i>
+            <span>API 密钥</span>
+            <span class="px-1.5 py-0.2 text-[10px] rounded-full bg-slate-100 dark:bg-slate-700 font-mono">{{ apiTokens.length }}/10</span>
+          </button>
         </div>
 
         <!-- 提示信息 -->
@@ -261,6 +269,110 @@
           </div>
         </div>
 
+        <!-- 页签 4: 个人 API Token (Agent / 脚本调用) -->
+        <div v-else-if="activeTab === 'tokens'" class="space-y-4">
+          <div class="p-4 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-100 dark:border-sky-900/40 space-y-3">
+            <div class="flex items-center justify-between">
+              <h4 class="text-xs font-bold text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                <i class="fa-solid fa-terminal"></i>
+                <span>生成个人 API Token (Bearer)</span>
+              </h4>
+              <span class="text-[11px] font-mono text-sky-700 dark:text-sky-400">
+                已启用 {{ apiTokens.length }} / 10
+              </span>
+            </div>
+            <p class="text-[11px] text-sky-800 dark:text-sky-300/80 leading-relaxed">
+              用于 Agent 或自动化脚本通过 <code class="font-mono font-bold">Authorization: Bearer se_pat_...</code> 直接调用 API，继承当前账号权限并可随时独立吊销（禁止改密码/删密钥等高危操作）。
+            </p>
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <input v-model="tokenForm.name" type="text" placeholder="备注名称 (例如: Mac15-Agent)"
+                     class="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500">
+              <select v-model="tokenForm.expires_in_days"
+                      class="px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500">
+                <option :value="null">永久有效</option>
+                <option :value="90">90 天</option>
+                <option :value="365">365 天</option>
+              </select>
+              <button type="button" @click="createApiToken" :disabled="loading || !tokenForm.name.trim() || apiTokens.length >= 10"
+                      class="px-4 py-2 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-500 text-white shadow-xs transition-all flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50 cursor-pointer">
+                <i v-if="loading" class="fa-solid fa-circle-notch fa-spin"></i>
+                <i v-else class="fa-solid fa-plus"></i>
+                <span>生成 API Token</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 明文单次展示区 -->
+          <div v-if="revealedApiToken" class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                <i class="fa-solid fa-triangle-exclamation text-amber-600"></i>
+                <span>请立即复制保存，明文密钥仅展示这一次</span>
+              </span>
+              <button type="button" @click="copyApiToken"
+                      class="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-amber-600 hover:bg-amber-500 text-white transition cursor-pointer">
+                <i class="fa-solid mr-1" :class="copiedApiToken ? 'fa-check' : 'fa-copy'"></i>
+                <span>{{ copiedApiToken ? '已复制' : '复制 Token' }}</span>
+              </button>
+            </div>
+            <div class="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 font-mono text-xs text-slate-800 dark:text-slate-100 break-all select-all">
+              {{ revealedApiToken }}
+            </div>
+            <div class="text-[10px] font-mono text-amber-900/80 dark:text-amber-300/80 break-all">
+              示例: curl -H "Authorization: Bearer {{ revealedApiToken }}" {{ currentOrigin }}/api/routing/check?query=gemini.google.com
+            </div>
+          </div>
+
+          <!-- 已创建列表 -->
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <h5 class="text-xs font-semibold text-slate-700 dark:text-slate-300">已创建的 API Token</h5>
+              <span class="text-[10px] text-slate-400">后端仅存 SHA-256 哈希</span>
+            </div>
+
+            <div v-if="apiTokens.length === 0" class="text-center py-7 text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
+              <i class="fa-solid fa-terminal text-2xl text-slate-300 dark:text-slate-600 mb-2 block"></i>
+              暂未创建个人 API Token
+            </div>
+
+            <div v-else class="divide-y divide-slate-100 dark:divide-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+              <div v-for="tk in apiTokens" :key="tk.id" class="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-750 transition-colors">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-xs font-bold text-slate-800 dark:text-slate-200">{{ tk.name }}</span>
+                    <span class="px-1.5 py-0.2 text-[10px] rounded bg-slate-100 dark:bg-slate-700 text-slate-500 font-mono">{{ tk.token_prefix }}...</span>
+                    <span v-if="tk.is_expired" class="px-1.5 py-0.2 text-[10px] rounded bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300 font-semibold">已过期</span>
+                  </div>
+                  <div class="text-[11px] text-slate-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                    <span><i class="fa-regular fa-calendar-plus mr-1"></i>创建: {{ formatTime(tk.created_at) }}</span>
+                    <span><i class="fa-regular fa-clock mr-1"></i>最后调用: {{ formatTime(tk.last_used_at) }}</span>
+                    <span><i class="fa-regular fa-hourglass-half mr-1"></i>到期: {{ tk.expires_at ? formatTime(tk.expires_at) : '永久有效' }}</span>
+                  </div>
+                </div>
+
+                <div class="relative inline-block self-end sm:self-center shrink-0">
+                  <button @click.stop="toggleConfirm(`tk-${tk.id}`, `确定吊销 API Token【${tk.name}】吗？吊销后使用该令牌的脚本将立即失效。`, () => revokeApiToken(tk.id, tk.name))"
+                          class="px-2.5 py-1 text-xs text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-all cursor-pointer whitespace-nowrap inline-flex items-center gap-1">
+                    <i class="fa-solid fa-ban"></i><span>吊销</span>
+                  </button>
+                  <div v-if="activeConfirm && activeConfirm.id === `tk-${tk.id}`"
+                       @click.stop
+                       class="absolute right-0 bottom-full mb-1 z-40 w-56 p-3 bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 text-xs text-left">
+                    <div class="flex items-start gap-1.5 mb-2 text-slate-800 dark:text-slate-200">
+                      <i class="fa-solid fa-triangle-exclamation text-amber-500 mt-0.5 shrink-0"></i>
+                      <span class="text-[11px] leading-tight">{{ activeConfirm.msg }}</span>
+                    </div>
+                    <div class="flex justify-end gap-1.5">
+                      <button @click="activeConfirm = null" class="px-2 py-0.5 text-[11px] rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">取消</button>
+                      <button @click="runConfirm" class="px-2 py-0.5 text-[11px] rounded bg-rose-600 hover:bg-rose-500 text-white font-medium cursor-pointer">确定吊销</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- 底部关闭按钮 -->
         <div class="mt-6 pt-4 border-t border-slate-200 dark:border-slate-700 flex justify-end">
           <button @click="$emit('close')" class="px-4 py-2 text-xs font-medium rounded-xl border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 transition-all cursor-pointer">
@@ -318,10 +430,18 @@ export default {
   },
   emits: ['close', 'userUpdated'],
   setup(props, { emit }) {
-    const activeTab = ref('passkeys'); // passkeys | password | oauth
+    const activeTab = ref('passkeys'); // passkeys | password | oauth | tokens
     const loading = ref(false);
     const passkeys = ref([]);
     const identities = ref([]);
+    const apiTokens = ref([]);
+    const revealedApiToken = ref('');
+    const copiedApiToken = ref(false);
+    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+    const tokenForm = reactive({
+      name: '',
+      expires_in_days: null
+    });
     const newPasskeyName = ref('');
     const errorMessage = ref('');
     const successMessage = ref('');
@@ -377,6 +497,79 @@ export default {
       activeTab.value = 'oauth';
       errorMessage.value = '';
       await fetchIdentities();
+    };
+
+    const fetchApiTokens = async () => {
+      try {
+        const res = await fetch('/api/user/api-tokens');
+        if (res.ok) {
+          apiTokens.value = await res.json();
+        }
+      } catch (e) {
+        console.error('Failed to load API tokens', e);
+      }
+    };
+
+    const openTokensTab = async () => {
+      activeTab.value = 'tokens';
+      errorMessage.value = '';
+      await fetchApiTokens();
+    };
+
+    const createApiToken = async () => {
+      const cleanName = (tokenForm.name || '').trim();
+      if (!cleanName || loading.value) return;
+      errorMessage.value = '';
+      successMessage.value = '';
+      loading.value = true;
+      try {
+        const res = await fetch('/api/user/api-tokens', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: cleanName,
+            expires_in_days: tokenForm.expires_in_days
+          })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          revealedApiToken.value = data.token;
+          copiedApiToken.value = false;
+          tokenForm.name = '';
+          successMessage.value = `已生成 API Token【${data.name}】，请立即复制保存。`;
+          await fetchApiTokens();
+        } else {
+          errorMessage.value = data.detail || '生成 API Token 失败';
+        }
+      } catch (e) {
+        errorMessage.value = '网络请求异常，生成失败';
+      } finally {
+        loading.value = false;
+      }
+    };
+
+    const copyApiToken = () => {
+      if (!revealedApiToken.value) return;
+      navigator.clipboard.writeText(revealedApiToken.value);
+      copiedApiToken.value = true;
+      setTimeout(() => { copiedApiToken.value = false; }, 2500);
+    };
+
+    const revokeApiToken = async (id, name) => {
+      errorMessage.value = '';
+      successMessage.value = '';
+      try {
+        const res = await fetch(`/api/user/api-tokens/${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (res.ok) {
+          successMessage.value = `API Token【${name}】已吊销`;
+          await fetchApiTokens();
+        } else {
+          errorMessage.value = data.detail || '吊销失败';
+        }
+      } catch (e) {
+        errorMessage.value = '吊销请求异常';
+      }
     };
 
     const getProviderIdentity = (providerKey) => {
@@ -627,8 +820,11 @@ export default {
       if (val) {
         errorMessage.value = '';
         successMessage.value = '';
+        revealedApiToken.value = '';
+        copiedApiToken.value = false;
         fetchPasskeys();
         fetchIdentities();
+        fetchApiTokens();
       }
     });
 
@@ -637,8 +833,17 @@ export default {
       loading,
       passkeys,
       identities,
+      apiTokens,
+      revealedApiToken,
+      copiedApiToken,
+      currentOrigin,
+      tokenForm,
       oauthProviders,
       openOAuthTab,
+      openTokensTab,
+      createApiToken,
+      copyApiToken,
+      revokeApiToken,
       getProviderIdentity,
       handleUnlinkProvider,
       newPasskeyName,

@@ -6,7 +6,7 @@ import re
 import secrets
 import time
 import urllib.parse
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -48,6 +48,7 @@ from .builder import (
 )
 from .db import get_db
 from .models import (
+    ApiToken,
     Node,
     OAuthIdentity,
     PasskeyCredential,
@@ -60,8 +61,11 @@ from .parsers.clash import extract_subscription_extra_info, parse_clash_yaml
 from .parsers.singbox import parse_singbox_json
 from .parsers.uri import parse_subscription_text
 from .security import (
+    API_TOKEN_PREFIX,
     create_session_token,
+    generate_api_token,
     generate_secure_password,
+    hash_api_token,
     hash_password,
     validate_password,
     validate_username,
@@ -300,20 +304,50 @@ async def get_current_user_optional(
     sub_egress_session: Annotated[str | None, Cookie()] = None,
     authorization: Annotated[str | None, Header()] = None,
 ) -> User | None:
-    """只接受本应用签发的会话，不信任客户端可伪造的身份头。"""
+    """只接受本应用签发的会话或个人 API Token，不信任客户端可伪造的身份头。"""
+    request.state.auth_method = None
+    request.state.api_token_id = None
+
     token = sub_egress_session
     if not token and authorization and authorization.startswith("Bearer "):
         token = authorization[7:].strip()
 
-    if token:
-        payload = verify_session_token(token, SECRET_KEY)
-        if payload and "sub" in payload:
-            user_id = payload["sub"]
-            stmt = select(User).where(User.id == user_id)
-            res = await db.execute(stmt)
-            user = res.scalar_one_or_none()
-            if user and user.is_active:
-                return user
+    if not token:
+        return None
+
+    if token.startswith(API_TOKEN_PREFIX):
+        token_hash = hash_api_token(token)
+        now = datetime.now(UTC)
+        stmt = (
+            select(ApiToken, User)
+            .join(User, ApiToken.user_id == User.id)
+            .where(ApiToken.token_hash == token_hash, ApiToken.revoked_at.is_(None))
+        )
+        row = (await db.execute(stmt)).first()
+        if not row:
+            return None
+        api_token, user = row
+        if not user or not user.is_active:
+            return None
+        if api_token.expires_at is not None and api_token.expires_at <= now:
+            return None
+        await db.execute(
+            update(ApiToken).where(ApiToken.id == api_token.id).values(last_used_at=now)
+        )
+        await db.commit()
+        request.state.auth_method = "api_token"
+        request.state.api_token_id = api_token.id
+        return user
+
+    payload = verify_session_token(token, SECRET_KEY)
+    if payload and "sub" in payload:
+        user_id = payload["sub"]
+        stmt = select(User).where(User.id == user_id)
+        res = await db.execute(stmt)
+        user = res.scalar_one_or_none()
+        if user and user.is_active:
+            request.state.auth_method = "session"
+            return user
 
     return None
 
@@ -332,6 +366,24 @@ async def get_current_admin(
     if user.role != "admin":
         raise HTTPException(status_code=403, detail="权限不足：需要管理员身份")
     return user
+
+
+async def require_interactive_session(
+    request: Request,
+    user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    if getattr(request.state, "auth_method", None) == "api_token":
+        raise HTTPException(status_code=403, detail="该安全敏感操作仅允许网页登录会话执行，禁止使用 API Token")
+    return user
+
+
+async def require_interactive_admin(
+    request: Request,
+    admin: Annotated[User, Depends(get_current_admin)],
+) -> User:
+    if getattr(request.state, "auth_method", None) == "api_token":
+        raise HTTPException(status_code=403, detail="该安全敏感操作仅允许网页登录会话执行，禁止使用 API Token")
+    return admin
 
 
 # ==================== 身份认证 API ====================
@@ -561,7 +613,7 @@ async def auth_sso_callback(
 @router.post("/api/auth/change-password", summary="当前用户修改密码")
 async def auth_change_password(
     payload: ChangePasswordPayload,
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(require_interactive_session)],
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     if user.password_hash:
@@ -607,7 +659,7 @@ def _webauthn_site(request: Request) -> tuple[str, str]:
 @router.post("/api/auth/passkey/register/start", summary="发起通行密钥注册挑战")
 async def passkey_register_start(
     request: Request,
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(require_interactive_session)],
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     # 硬限制：每个账号最多只允许绑定 5 个通行密钥
@@ -650,7 +702,7 @@ async def passkey_register_start(
 async def passkey_register_finish(
     request: Request,
     payload: PasskeyRegisterFinishPayload,
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(require_interactive_session)],
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     host, origin = _webauthn_site(request)
@@ -890,7 +942,7 @@ async def list_user_passkeys(
 @router.delete("/api/user/passkeys/{key_id}", summary="当前用户删除自身指定通行密钥")
 async def delete_user_passkey(
     key_id: int,
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(require_interactive_session)],
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     stmt = select(PasskeyCredential).where(PasskeyCredential.id == key_id, PasskeyCredential.user_id == user.id)
@@ -1009,7 +1061,7 @@ async def user_list_identities(user: Annotated[User, Depends(get_current_user)],
 
 
 @router.delete("/api/user/identities/{identity_id}", summary="解绑当前账号的指定身份")
-async def user_unlink_identity(identity_id: int, user: Annotated[User, Depends(get_current_user)], db: Annotated[AsyncSession, Depends(get_db)]):
+async def user_unlink_identity(identity_id: int, user: Annotated[User, Depends(require_interactive_session)], db: Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(select(OAuthIdentity).where(OAuthIdentity.id == identity_id, OAuthIdentity.user_id == user.id))
     identity = result.scalar_one_or_none()
     if not identity:
@@ -1028,6 +1080,105 @@ async def user_unlink_identity(identity_id: int, user: Annotated[User, Depends(g
     await db.delete(identity)
     await db.commit()
     return {"status": "ok", "message": f"已成功解除 {provider_name} 绑定"}
+
+
+# ==================== 个人 API Token (PAT) 管理 ====================
+
+MAX_API_TOKENS_PER_USER = 10
+
+
+class ApiTokenCreatePayload(BaseModel):
+    name: str
+    expires_in_days: int | None = None
+
+
+@router.get("/api/user/api-tokens", summary="获取当前用户的 API Token 列表")
+async def list_user_api_tokens(
+    user: Annotated[User, Depends(require_interactive_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    stmt = (
+        select(ApiToken)
+        .where(ApiToken.user_id == user.id, ApiToken.revoked_at.is_(None))
+        .order_by(ApiToken.created_at.desc(), ApiToken.id.desc())
+    )
+    tokens = (await db.execute(stmt)).scalars().all()
+    now = datetime.now(UTC)
+    return [
+        {
+            "id": t.id,
+            "name": t.name,
+            "token_prefix": t.token_prefix,
+            "expires_at": t.expires_at.isoformat() if t.expires_at else None,
+            "last_used_at": t.last_used_at.isoformat() if t.last_used_at else None,
+            "created_at": t.created_at.isoformat() if t.created_at else None,
+            "is_expired": bool(t.expires_at is not None and t.expires_at <= now),
+        }
+        for t in tokens
+    ]
+
+
+@router.post("/api/user/api-tokens", summary="生成个人 API Token（仅展示一次明文）")
+async def create_user_api_token(
+    payload: ApiTokenCreatePayload,
+    user: Annotated[User, Depends(require_interactive_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    clean_name = (payload.name or "").strip()
+    if not clean_name or len(clean_name) > 64:
+        raise HTTPException(status_code=400, detail="Token 备注名称长度必须在 1 到 64 个字符之间")
+
+    expires_at = None
+    if payload.expires_in_days is not None:
+        if payload.expires_in_days < 1 or payload.expires_in_days > 3650:
+            raise HTTPException(status_code=400, detail="有效期天数必须在 1 到 3650 之间")
+        expires_at = datetime.now(UTC) + timedelta(days=payload.expires_in_days)
+
+    active_count = await db.scalar(
+        select(func.count(ApiToken.id)).where(ApiToken.user_id == user.id, ApiToken.revoked_at.is_(None))
+    )
+    if (active_count or 0) >= MAX_API_TOKENS_PER_USER:
+        raise HTTPException(status_code=400, detail=f"每个账号最多同时保留 {MAX_API_TOKENS_PER_USER} 个有效 API Token，请先吊销旧令牌")
+
+    raw_token, token_prefix, token_hash = generate_api_token()
+    record = ApiToken(
+        user_id=user.id,
+        name=clean_name,
+        token_prefix=token_prefix,
+        token_hash=token_hash,
+        expires_at=expires_at,
+    )
+    db.add(record)
+    await db.commit()
+    await db.refresh(record)
+
+    return {
+        "id": record.id,
+        "name": record.name,
+        "token_prefix": record.token_prefix,
+        "token": raw_token,
+        "expires_at": record.expires_at.isoformat() if record.expires_at else None,
+        "created_at": record.created_at.isoformat() if record.created_at else None,
+    }
+
+
+@router.delete("/api/user/api-tokens/{token_id}", summary="吊销当前用户的指定 API Token")
+async def revoke_user_api_token(
+    token_id: int,
+    user: Annotated[User, Depends(require_interactive_session)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    stmt = select(ApiToken).where(
+        ApiToken.id == token_id,
+        ApiToken.user_id == user.id,
+        ApiToken.revoked_at.is_(None),
+    )
+    record = (await db.execute(stmt)).scalar_one_or_none()
+    if not record:
+        raise HTTPException(status_code=404, detail="未找到该 API Token")
+    record.revoked_at = datetime.now(UTC)
+    await db.commit()
+    return {"status": "ok", "message": f"API Token【{record.name}】已吊销"}
 
 
 # ==================== 管理员管理面板 API (独立页签与专属权限) ====================
@@ -1233,7 +1384,7 @@ async def admin_deactivate_user(
 async def admin_reset_user_password(
     user_id: int,
     payload: AdminResetPasswordPayload,
-    admin: Annotated[User, Depends(get_current_admin)],
+    admin: Annotated[User, Depends(require_interactive_admin)],
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     # 严格硬拦截：管理员严禁在管理面板重设自身密码！
@@ -1272,7 +1423,7 @@ async def admin_reset_user_password(
 async def admin_unbind_user_passkey(
     user_id: int,
     key_id: int,
-    admin: Annotated[User, Depends(get_current_admin)],
+    admin: Annotated[User, Depends(require_interactive_admin)],
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     stmt = select(PasskeyCredential).where(PasskeyCredential.id == key_id, PasskeyCredential.user_id == user_id)
@@ -1288,7 +1439,7 @@ async def admin_unbind_user_passkey(
 @router.post("/api/admin/users/{user_id}/unbind-oauth", summary="管理员解绑用户的第三方授权")
 async def admin_unbind_user_oauth(
     user_id: int,
-    admin: Annotated[User, Depends(get_current_admin)],
+    admin: Annotated[User, Depends(require_interactive_admin)],
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     stmt = select(User).where(User.id == user_id)

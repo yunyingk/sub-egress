@@ -68,6 +68,7 @@ class User(Base):
 
     passkeys = relationship("PasskeyCredential", back_populates="user", cascade="all, delete-orphan")
     identities = relationship("OAuthIdentity", back_populates="user", cascade="all, delete-orphan")
+    api_tokens = relationship("ApiToken", back_populates="user", cascade="all, delete-orphan")
     sources = relationship("Source", back_populates="owner", foreign_keys="Source.owner_user_id")
 
     def get_disabled_shared_source_ids(self) -> set[int]:
@@ -184,3 +185,20 @@ class Setting(Base):
     value = Column(Text, nullable=False)
     description = Column(String(255), nullable=True)
     updated_at = Column(UTCDateTime, default=utc_now, onupdate=utc_now)
+
+
+class ApiToken(Base):
+    """Long-lived, revocable Personal API Token bound to a user account."""
+    __tablename__ = "api_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(64), nullable=False)
+    token_prefix = Column(String(24), nullable=False)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    expires_at = Column(UTCDateTime, nullable=True)
+    last_used_at = Column(UTCDateTime, nullable=True)
+    revoked_at = Column(UTCDateTime, nullable=True, index=True)
+    created_at = Column(UTCDateTime, default=utc_now, nullable=False)
+
+    user = relationship("User", back_populates="api_tokens")

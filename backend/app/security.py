@@ -152,3 +152,20 @@ def verify_session_token(token: str, secret_key: str) -> dict[str, Any] | None:
         return payload
     except Exception:
         return None
+
+
+# ==================== 个人 API 令牌 (PAT) ====================
+
+API_TOKEN_PREFIX = "se_pat_"  # noqa: S105
+
+
+def hash_api_token(raw_token: str) -> str:
+    """Compute SHA-256 hex digest for storing/looking up Personal API Tokens."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def generate_api_token() -> tuple[str, str, str]:
+    """Generate a Personal API Token returning (raw_token, token_prefix, token_hash)."""
+    raw_token = f"{API_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
+    token_prefix = raw_token[:14]
+    return raw_token, token_prefix, hash_api_token(raw_token)

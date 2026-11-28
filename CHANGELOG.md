@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-11-29
+
+### Added
+- **Personal API Tokens (PAT)**: Added revocable long-lived `se_pat_...` API tokens backed by the new `api_tokens` table (storing only SHA-256 hashes, optional expiration, `last_used_at` tracking, and a 10-token cap per user) for headless Agent and script calls via `Authorization: Bearer`.
+- **Security Center UI Tab**: Added an `API 密钥` tab in `UserSecurityModal.vue` with token creation, one-time plaintext reveal + `curl` snippet, and inline-confirmed revocation.
+
+### Security
+- **Interactive-Session Guard for High-Risk Actions**: Restricted password changes, passkey registration/removal, OAuth identity unlinking, PAT management, and admin user credential resets to interactive browser sessions (`sub_egress_session` / non-PAT), rejecting `se_pat_...` bearer tokens with `403`.
+
 ## [0.7.1] - 2026-11-29
 
 ### Added
