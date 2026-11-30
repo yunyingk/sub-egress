@@ -55,50 +55,125 @@ PREMIUM_GROUP_NAME = "精选高级"
 DYNAMIC_PREMIUM_GROUP_NAME = "[动态·精选高级] ⭐ 精选高级主备"
 DYNAMIC_GLOBAL_GROUP_NAME = "[动态·全局] 🌐 日常全网优选"
 
-DEFAULT_AI_PROXY_DOMAINS = (
-    "anthropic.com",
-    "claude.ai",
-    "claude.com",
-    "claudeusercontent.com",
-    "statsigapi.net",
-    "openai.com",
-    "chatgpt.com",
-    "oaistatic.com",
-    "oaiusercontent.com",
-    "arkoselabs.com",
-    "statsig.com",
-    "featuregates.org",
-    "x.ai",
-    "grok.com",
-    "perplexity.ai",
-    "gemini.google.com",
-    "geminiweb-pa.clients6.google.com",
-    "gemini.gstatic.com",
-    "bard.google.com",
-    "aistudio.google.com",
-    "ai.google.dev",
-    "generativelanguage.googleapis.com",
-    "makersuite.google.com",
-    "alkalimakersuite-pa.clients6.google.com",
-    "aisandbox-pa.googleapis.com",
-    "proactivebackend-pa.googleapis.com",
-    "geller-pa.googleapis.com",
-    "deepmind.com",
-    "deepmind.google",
-    "notebooklm.google.com",
-    "notebooklm.google",
-    "labs.google",
-    "cursor.sh",
-    "cursor.com",
-    "cursorapi.com",
-    "copilot.github.com",
-    "api.githubcopilot.com",
-    "windsurf.com",
-    "codeium.com",
+DEFAULT_ROUTE_GROUPS: list[dict[str, Any]] = [
+    {
+        "name": "Gemini",
+        "enabled": True,
+        "default_target": "premium",
+        "domains": [
+            "gemini.google.com",
+            "geminiweb-pa.clients6.google.com",
+            "gemini.gstatic.com",
+            "bard.google.com",
+            "aistudio.google.com",
+            "ai.google.dev",
+            "generativelanguage.googleapis.com",
+            "makersuite.google.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "aisandbox-pa.googleapis.com",
+            "proactivebackend-pa.googleapis.com",
+            "geller-pa.googleapis.com",
+            "deepmind.com",
+            "deepmind.google",
+            "notebooklm.google.com",
+            "notebooklm.google",
+            "labs.google",
+        ],
+        "exact_domains": [],
+        "keywords": [],
+        "ip_cidrs": [],
+    },
+    {
+        "name": "Claude",
+        "enabled": True,
+        "default_target": "premium",
+        "domains": [
+            "anthropic.com",
+            "claude.ai",
+            "claude.com",
+            "claudeusercontent.com",
+            "statsigapi.net",
+        ],
+        "exact_domains": [],
+        "keywords": [],
+        "ip_cidrs": ["160.79.104.0/21"],
+    },
+    {
+        "name": "OpenAI",
+        "enabled": True,
+        "default_target": "premium",
+        "domains": [
+            "openai.com",
+            "chatgpt.com",
+            "oaistatic.com",
+            "oaiusercontent.com",
+            "arkoselabs.com",
+            "statsig.com",
+            "featuregates.org",
+        ],
+        "exact_domains": ["challenges.cloudflare.com"],
+        "keywords": ["arkose"],
+        "ip_cidrs": [],
+    },
+    {
+        "name": "AI 编程",
+        "enabled": True,
+        "default_target": "premium",
+        "domains": [
+            "cursor.sh",
+            "cursor.com",
+            "cursorapi.com",
+            "copilot.github.com",
+            "api.githubcopilot.com",
+            "windsurf.com",
+            "codeium.com",
+            "x.ai",
+            "grok.com",
+            "perplexity.ai",
+        ],
+        "exact_domains": [],
+        "keywords": [],
+        "ip_cidrs": [],
+    },
+]
+
+DEFAULT_AI_PROXY_DOMAINS = tuple(
+    dom for grp in DEFAULT_ROUTE_GROUPS for dom in grp["domains"]
 )
-DEFAULT_AI_EXACT_DOMAINS = ("challenges.cloudflare.com",)
-DEFAULT_AI_DOMAIN_KEYWORDS = ("arkose",)
-DEFAULT_AI_IP_CIDRS = ("160.79.104.0/21",)
+DEFAULT_AI_EXACT_DOMAINS = tuple(
+    dom for grp in DEFAULT_ROUTE_GROUPS for dom in grp["exact_domains"]
+)
+DEFAULT_AI_DOMAIN_KEYWORDS = tuple(
+    kw for grp in DEFAULT_ROUTE_GROUPS for kw in grp["keywords"]
+)
+DEFAULT_AI_IP_CIDRS = tuple(
+    cidr for grp in DEFAULT_ROUTE_GROUPS for cidr in grp["ip_cidrs"]
+)
+
+
+def get_effective_route_groups(custom_route_groups: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Return normalized route group cards, defaulting to DEFAULT_ROUTE_GROUPS when unset."""
+    raw_list = DEFAULT_ROUTE_GROUPS if custom_route_groups is None else custom_route_groups
+    normalized: list[dict[str, Any]] = []
+    for item in raw_list:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", "")).strip()
+        if not name:
+            continue
+        target = str(item.get("default_target", "premium")).strip().lower()
+        if target not in ("premium", "main", "direct"):
+            target = "premium"
+        normalized.append({
+            "name": name,
+            "enabled": bool(item.get("enabled", True)),
+            "default_target": target,
+            "domains": [str(x).strip() for x in (item.get("domains") or []) if str(x).strip()],
+            "exact_domains": [str(x).strip() for x in (item.get("exact_domains") or []) if str(x).strip()],
+            "keywords": [str(x).strip() for x in (item.get("keywords") or []) if str(x).strip()],
+            "ip_cidrs": [str(x).strip() for x in (item.get("ip_cidrs") or []) if str(x).strip()],
+        })
+    return normalized
 
 DEFAULT_GOOGLE_PROXY_DOMAINS = (
     "google.com",
@@ -142,12 +217,7 @@ DEFAULT_RULES = [
     "DST-PORT,143,DIRECT",
     "DST-PORT,993,DIRECT",
     "DST-PORT,995,DIRECT",
-    # 6. 重点 AI 与高风控域名精准走精选高级组
-    *[f"DOMAIN-SUFFIX,{domain},__PREMIUM_PROXY__" for domain in DEFAULT_AI_PROXY_DOMAINS],
-    *[f"DOMAIN,{domain},__PREMIUM_PROXY__" for domain in DEFAULT_AI_EXACT_DOMAINS],
-    *[f"DOMAIN-KEYWORD,{kw},__PREMIUM_PROXY__" for kw in DEFAULT_AI_DOMAIN_KEYWORDS],
-    *[f"IP-CIDR,{cidr},__PREMIUM_PROXY__,no-resolve" for cidr in DEFAULT_AI_IP_CIDRS],
-    # 7. Google 常规服务走主出站 (置于 GEOSITE/GEOIP,CN 之前，防止解析到国内节点直连泄露)
+    # 6. Google 常规服务走主出站 (置于 GEOSITE/GEOIP,CN 之前，防止解析到国内节点直连泄露)
     *[f"DOMAIN-SUFFIX,{domain},__MAIN_PROXY__" for domain in DEFAULT_GOOGLE_PROXY_DOMAINS],
     # 8. IP 与 DNS 泄露检测站点
     "DOMAIN-SUFFIX,browserleaks.com,__MAIN_PROXY__",
@@ -330,6 +400,7 @@ def build_clash_config(
     custom_rules: list[str] = None,
     custom_nameserver_policy: dict[str, Any] = None,
     custom_premium_domains: list[str] = None,
+    custom_route_groups: list[dict[str, Any]] | None = None,
 ) -> str:
     """
     Builds a clean, production-grade Mihomo / ClashMeta YAML configuration with:
@@ -487,7 +558,26 @@ def build_clash_config(
         ])
     }
 
-    full_groups = [main_selector, premium_selector, terminal_selector, global_selector, *sub_groups]
+    route_groups = [
+        g for g in get_effective_route_groups(custom_route_groups)
+        if g.get("enabled", True) and g.get("name")
+    ]
+    route_group_selectors = []
+    for g in route_groups:
+        target = g.get("default_target", "premium")
+        if target == "direct":
+            cand = ["DIRECT", main_group_name, PREMIUM_GROUP_NAME, *standard_dyn_names]
+        elif target == "main":
+            cand = [main_group_name, PREMIUM_GROUP_NAME, "DIRECT", *standard_dyn_names]
+        else:
+            cand = [PREMIUM_GROUP_NAME, main_group_name, "DIRECT", *standard_dyn_names]
+        route_group_selectors.append({
+            "name": g["name"],
+            "type": "select",
+            "proxies": _dedupe_names(cand),
+        })
+
+    full_groups = [main_selector, PREMIUM_GROUP_NAME and premium_selector, terminal_selector, global_selector, *route_group_selectors, *sub_groups]
 
     # 构造双端口监听器
     listeners = [
@@ -550,6 +640,18 @@ def build_clash_config(
             if r and not r.startswith("#"):
                 rules.append(_expand_rule_targets(r))
 
+    # 5. 用户级独立分流策略组卡片规则 (Gemini / Claude / OpenAI / AI 编程 / 自定义)
+    for g in route_groups:
+        g_name = g["name"]
+        for dom in g.get("domains", []):
+            rules.append(f"DOMAIN-SUFFIX,{dom},{g_name}")
+        for dom in g.get("exact_domains", []):
+            rules.append(f"DOMAIN,{dom},{g_name}")
+        for kw in g.get("keywords", []):
+            rules.append(f"DOMAIN-KEYWORD,{kw},{g_name}")
+        for cidr in g.get("ip_cidrs", []):
+            rules.append(f"IP-CIDR,{cidr},{g_name},no-resolve")
+
     for r in DEFAULT_RULES:
         rules.append(_expand_rule_targets(r))
 
@@ -580,6 +682,7 @@ def build_singbox_config(
     custom_proxy_domains: list[str] = None,
     custom_rules: list[str] = None,
     custom_premium_domains: list[str] = None,
+    custom_route_groups: list[dict[str, Any]] | None = None,
 ) -> str:
     """
     Builds a complete, modern Sing-box JSON configuration with PROXY & PREMIUM separation.
@@ -738,9 +841,29 @@ def build_singbox_config(
         "default": premium_candidates[0]
     }
 
+    route_groups = [
+        g for g in get_effective_route_groups(custom_route_groups)
+        if g.get("enabled", True) and g.get("name")
+    ]
+    route_group_outbounds = []
+    for g in route_groups:
+        target = g.get("default_target", "premium")
+        if target == "direct":
+            cand = ["direct", "PROXY", "PREMIUM"]
+        elif target == "main":
+            cand = ["PROXY", "PREMIUM", "direct"]
+        else:
+            cand = ["PREMIUM", "PROXY", "direct"]
+        route_group_outbounds.append({
+            "type": "selector",
+            "tag": g["name"],
+            "outbounds": cand,
+            "default": cand[0],
+        })
+
     # 基础出站
     system_outbounds = [{"type": "direct", "tag": "direct"}]
-    all_outbounds = [proxy_selector, premium_selector, *group_outbounds, *outbounds, *system_outbounds]
+    all_outbounds = [proxy_selector, premium_selector, *route_group_outbounds, *group_outbounds, *outbounds, *system_outbounds]
 
     rule_sets: dict[str, dict[str, str]] = {}
 
@@ -804,13 +927,18 @@ def build_singbox_config(
             match["outbound"] = target_map.get(target_key, target_map.get(target, target))
         route_rules.append(match)
 
-    route_rules.extend([
-        {"domain_suffix": list(DEFAULT_AI_PROXY_DOMAINS), "outbound": "PREMIUM"},
-        {"domain": list(DEFAULT_AI_EXACT_DOMAINS), "outbound": "PREMIUM"},
-        {"domain_keyword": list(DEFAULT_AI_DOMAIN_KEYWORDS), "outbound": "PREMIUM"},
-        {"ip_cidr": list(DEFAULT_AI_IP_CIDRS), "outbound": "PREMIUM"},
-        {"domain_suffix": list(DEFAULT_GOOGLE_PROXY_DOMAINS), "outbound": "PROXY"},
-    ])
+    for g in route_groups:
+        g_name = g["name"]
+        if g.get("domains"):
+            route_rules.append({"domain_suffix": list(g["domains"]), "outbound": g_name})
+        if g.get("exact_domains"):
+            route_rules.append({"domain": list(g["exact_domains"]), "outbound": g_name})
+        if g.get("keywords"):
+            route_rules.append({"domain_keyword": list(g["keywords"]), "outbound": g_name})
+        if g.get("ip_cidrs"):
+            route_rules.append({"ip_cidr": list(g["ip_cidrs"]), "outbound": g_name})
+
+    route_rules.append({"domain_suffix": list(DEFAULT_GOOGLE_PROXY_DOMAINS), "outbound": "PROXY"})
 
     geoip_cn = add_rule_set("geoip", "cn")
     geosite_cn = add_rule_set("geosite", "cn")
@@ -941,6 +1069,7 @@ def evaluate_domain_route(
     user_premium_domains: list[str] | None = None,
     admin_rules: list[str] | None = None,
     user_rules: list[str] | None = None,
+    custom_route_groups: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
     Evaluate which Clash strategy group a domain/URL/IP will hit under the exact
@@ -1045,7 +1174,30 @@ def evaluate_domain_route(
         if hit:
             return hit
 
-    # 5. 系统内置默认规则
+    # 5. 用户级独立分流策略组卡片
+    for g in get_effective_route_groups(custom_route_groups):
+        if not g.get("enabled", True) or not g.get("name"):
+            continue
+        g_name = g["name"]
+        g_lines = [
+            *[f"DOMAIN-SUFFIX,{dom},{g_name}" for dom in g.get("domains", [])],
+            *[f"DOMAIN,{dom},{g_name}" for dom in g.get("exact_domains", [])],
+            *[f"DOMAIN-KEYWORD,{kw},{g_name}" for kw in g.get("keywords", [])],
+            *[f"IP-CIDR,{cidr},{g_name},no-resolve" for cidr in g.get("ip_cidrs", [])],
+        ]
+        hit = _match_rule_list(g_lines, f"策略组卡片 · {g_name}")
+        if hit:
+            if g.get("default_target") == "premium":
+                hit["category"] = "premium"
+                if not has_premium_nodes:
+                    hit["effective_note"] = "当前账号未接入精选高级节点，客户端将自动回落到主出站"
+            elif g.get("default_target") == "direct":
+                hit["category"] = "direct"
+            else:
+                hit["category"] = "main"
+            return hit
+
+    # 6. 系统内置默认规则
     hit = _match_rule_list(DEFAULT_RULES, "系统内置默认规则")
     if hit:
         return hit

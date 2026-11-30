@@ -51,10 +51,19 @@ def test_clash_default_google_rules_order_and_port_binding():
     # Spot-check regular Google domains stay on main_group, while AI domains go to 精选高级
     for required in ("google.com", "googleapis.com", "gstatic.com", "google"):
         assert f"DOMAIN-SUFFIX,{required},{main_group}" in rules
-    for ai_domain in ("ai.google.dev", "gemini.google.com", "openai.com", "anthropic.com"):
-        ai_rule = f"DOMAIN-SUFFIX,{ai_domain},{PREMIUM_GROUP_NAME}"
+    expected_ai_groups = {
+        "ai.google.dev": "Gemini",
+        "gemini.google.com": "Gemini",
+        "openai.com": "OpenAI",
+        "anthropic.com": "Claude",
+    }
+    for ai_domain, group_name in expected_ai_groups.items():
+        ai_rule = f"DOMAIN-SUFFIX,{ai_domain},{group_name}"
         assert ai_rule in rules
         assert direct_idx < rules.index(ai_rule) < geosite_cn_idx
+        group = next(g for g in config["proxy-groups"] if g["name"] == group_name)
+        assert group["type"] == "select"
+        assert group["proxies"][0] == PREMIUM_GROUP_NAME
 
     global_group = next(g for g in config["proxy-groups"] if g["name"] == "GLOBAL")
     assert global_group["proxies"][0] == main_group
@@ -74,9 +83,12 @@ def test_singbox_default_google_rules_precede_cn_direct_without_remote_google_ru
     ai_idx = next(
         i
         for i, rule in enumerate(rules)
-        if rule.get("outbound") == "PREMIUM"
+        if rule.get("outbound") == "Gemini"
         and "ai.google.dev" in rule.get("domain_suffix", [])
     )
+    gemini_outbound = next(o for o in config["outbounds"] if o.get("tag") == "Gemini")
+    assert gemini_outbound["type"] == "selector"
+    assert gemini_outbound["outbounds"][0] == "PREMIUM"
     google_idx = next(
         i
         for i, rule in enumerate(rules)

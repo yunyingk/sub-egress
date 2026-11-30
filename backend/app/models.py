@@ -59,6 +59,7 @@ class User(Base):
     custom_proxy_domains = Column(Text, default="", nullable=True)
     custom_premium_domains = Column(Text, default="", nullable=True)
     custom_rules = Column(Text, default="", nullable=True)
+    custom_route_groups = Column(JSON, nullable=True)
     disabled_shared_sources = Column(Text, default="", nullable=True)
     oauth_provider = Column(String(32), nullable=True)  # authentik / etc.
     oauth_id = Column(String(128), nullable=True)

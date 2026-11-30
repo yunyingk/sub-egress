@@ -45,6 +45,7 @@ from .builder import (
     build_singbox_config,
     evaluate_domain_route,
     extract_dynamic_groups,
+    get_effective_route_groups,
 )
 from .db import get_db
 from .models import (
@@ -1867,6 +1868,7 @@ async def export_subscription(
             custom_proxy_domains=proxy_domains,
             custom_rules=custom_rules_list,
             custom_premium_domains=premium_domains,
+            custom_route_groups=matched_user.custom_route_groups,
         )
         media_type = "text/yaml; charset=utf-8"
     elif final_target == "sing-box":
@@ -1876,6 +1878,7 @@ async def export_subscription(
             custom_proxy_domains=proxy_domains,
             custom_rules=custom_rules_list,
             custom_premium_domains=premium_domains,
+            custom_route_groups=matched_user.custom_route_groups,
         )
         media_type = "application/json; charset=utf-8"
     else:
@@ -2063,9 +2066,80 @@ async def check_domain_routing(
             user_premium_domains=parts["user_premium"],
             admin_rules=parts["admin_rules"],
             user_rules=parts["user_rules"],
+            custom_route_groups=user.custom_route_groups,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== 用户级独立分流策略组卡片 API ====================
+
+RESERVED_ROUTE_GROUP_NAMES = {"DIRECT", "REJECT", "GLOBAL", "PROXY", "PREMIUM", PREMIUM_GROUP_NAME}
+
+
+class RouteGroupItem(BaseModel):
+    name: str
+    enabled: bool = True
+    default_target: Literal["premium", "main", "direct"] = "premium"
+    domains: list[str] = []
+    exact_domains: list[str] = []
+    keywords: list[str] = []
+    ip_cidrs: list[str] = []
+
+
+class RouteGroupsPayload(BaseModel):
+    groups: list[RouteGroupItem]
+
+
+@router.get("/api/user/route-groups", summary="获取当前用户的分流策略组卡片配置")
+async def get_user_route_groups(
+    user: Annotated[User, Depends(get_current_user)],
+):
+    return {
+        "is_custom": user.custom_route_groups is not None,
+        "groups": get_effective_route_groups(user.custom_route_groups),
+    }
+
+
+@router.put("/api/user/route-groups", summary="保存当前用户的分流策略组卡片配置")
+async def update_user_route_groups(
+    payload: RouteGroupsPayload,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    seen_names: set[str] = set()
+    cleaned: list[dict[str, Any]] = []
+    for item in payload.groups:
+        name = item.name.strip()
+        if not name or len(name) > 40:
+            raise HTTPException(status_code=400, detail="策略组卡片名称长度必须在 1 到 40 个字符之间")
+        if name.upper() in RESERVED_ROUTE_GROUP_NAMES or name in RESERVED_ROUTE_GROUP_NAMES or name.endswith("主出站") or name.endswith("副出站"):
+            raise HTTPException(status_code=400, detail=f"策略组名称「{name}」为系统保留名称，请换一个")
+        if name in seen_names:
+            raise HTTPException(status_code=400, detail=f"策略组名称「{name}」重复")
+        seen_names.add(name)
+        cleaned.append({
+            "name": name,
+            "enabled": bool(item.enabled),
+            "default_target": item.default_target,
+            "domains": [d.strip() for d in item.domains if d.strip()],
+            "exact_domains": [d.strip() for d in item.exact_domains if d.strip()],
+            "keywords": [k.strip() for k in item.keywords if k.strip()],
+            "ip_cidrs": [c.strip() for c in item.ip_cidrs if c.strip()],
+        })
+    user.custom_route_groups = cleaned
+    await db.commit()
+    return {"status": "ok", "is_custom": True, "groups": get_effective_route_groups(user.custom_route_groups)}
+
+
+@router.post("/api/user/route-groups/reset", summary="恢复当前用户的分流策略组卡片为系统默认")
+async def reset_user_route_groups(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    user.custom_route_groups = None
+    await db.commit()
+    return {"status": "ok", "is_custom": False, "groups": get_effective_route_groups(None)}
 
 
 @router.post("/api/settings/regenerate-token", summary="重新生成安全哈希令牌")

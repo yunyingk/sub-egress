@@ -75,7 +75,7 @@ async def test_api_token_lifecycle_permissions_and_high_risk_blocks():
             assert me_resp.status_code == 200 and me_resp.json()["username"] == "admin"
 
             chk_resp = await client.get("/api/routing/check", params={"query": "gemini.google.com"}, headers=pat_headers)
-            assert chk_resp.status_code == 200 and chk_resp.json()["target_group"] == "精选高级"
+            assert chk_resp.status_code == 200 and chk_resp.json()["target_group"] == "Gemini"
 
             rules_resp = await client.get("/api/admin/rules", headers=pat_headers)
             assert rules_resp.status_code == 200

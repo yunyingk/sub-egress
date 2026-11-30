@@ -25,6 +25,12 @@
             <i class="fa-solid fa-route"></i>
             <span>直连与分流规则 (用户级)</span>
           </button>
+          <button @click="activeTab = 'groups'" 
+                  :class="{'border-sky-500 text-sky-600 dark:text-sky-400 font-bold': activeTab === 'groups', 'border-transparent text-slate-500': activeTab !== 'groups'}"
+                  class="pb-2.5 px-4 text-xs border-b-2 transition-all flex items-center gap-1.5 cursor-pointer">
+            <i class="fa-solid fa-layer-group"></i>
+            <span>策略组卡片</span>
+          </button>
           <button @click="activeTab = 'lookup'" 
                   :class="{'border-sky-500 text-sky-600 dark:text-sky-400 font-bold': activeTab === 'lookup', 'border-transparent text-slate-500': activeTab !== 'lookup'}"
                   class="pb-2.5 px-4 text-xs border-b-2 transition-all flex items-center gap-1.5 cursor-pointer">
@@ -115,6 +121,58 @@
               <textarea v-model="editSettings.custom_rules" rows="3" 
                         placeholder="例如:&#10;DOMAIN-KEYWORD,google,__MAIN_PROXY__&#10;DOMAIN-SUFFIX,openai.com,__PREMIUM_PROXY__&#10;IP-CIDR,192.168.100.0/24,DIRECT"
                         class="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-sky-500"></textarea>
+            </div>
+          </div>
+
+          <!-- TAB 1.5: 策略组卡片 (个人可自维护，Clash 客户端直接显示为独立策略组) -->
+          <div v-else-if="activeTab === 'groups'" class="space-y-4">
+            <div class="p-3 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-800/60 text-[11px] text-sky-900 dark:text-sky-200 flex items-center justify-between gap-2 flex-wrap">
+              <span>每张卡片都会在 Clash 客户端里生成独立的策略组（如 <strong>Gemini</strong>、<strong>Claude</strong>），可在客户端直接单独切出口。</span>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" @click="addRouteGroup" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer">
+                  + 新增卡片
+                </button>
+                <button type="button" @click="resetRouteGroups" :disabled="savingGroups" class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-white dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer disabled:opacity-50">
+                  恢复默认
+                </button>
+              </div>
+            </div>
+
+            <div v-if="groupMessage" class="p-2.5 rounded-lg text-xs border" :class="groupError ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800' : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'">
+              {{ groupMessage }}
+            </div>
+
+            <div v-if="loadingGroups" class="p-6 text-center text-xs text-slate-400">
+              <i class="fa-solid fa-circle-notch fa-spin mr-1"></i> 正在加载策略组卡片...
+            </div>
+            <div v-else class="space-y-3">
+              <div v-for="(grp, idx) in routeGroups" :key="idx" class="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/50 space-y-2.5">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <input v-model="grp.name" type="text" placeholder="策略组名称 (如 Gemini)"
+                         class="flex-1 min-w-[120px] px-2.5 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
+                  <select v-model="grp.default_target"
+                          class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">
+                    <option value="premium">默认走 精选高级</option>
+                    <option value="main">默认走 主出站</option>
+                    <option value="direct">默认走 直连</option>
+                  </select>
+                  <label class="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                    <input type="checkbox" v-model="grp.enabled" class="rounded text-sky-600">
+                    <span>启用</span>
+                  </label>
+                  <button type="button" @click="removeRouteGroup(idx)" class="p-1.5 text-slate-400 hover:text-rose-500 cursor-pointer" title="删除此卡片">
+                    <i class="fa-solid fa-trash-can text-xs"></i>
+                  </button>
+                </div>
+                <textarea v-model="grp.domainsText" rows="3" placeholder="每行或逗号填一个域名后缀，如: gemini.google.com"
+                          class="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"></textarea>
+              </div>
+              <div class="flex justify-end">
+                <button type="button" @click="saveRouteGroups" :disabled="savingGroups"
+                        class="px-4 py-2 text-xs font-bold rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition cursor-pointer disabled:opacity-50">
+                  {{ savingGroups ? '保存中...' : '保存策略组卡片' }}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -341,6 +399,102 @@ export default {
     const routeResult = ref(null);
     const routeCheckError = ref('');
 
+    const routeGroups = ref([]);
+    const loadingGroups = ref(false);
+    const savingGroups = ref(false);
+    const groupMessage = ref('');
+    const groupError = ref(false);
+
+    const hydrateRouteGroups = (list) => {
+      routeGroups.value = (list || []).map((g) => ({
+        ...g,
+        domainsText: (g.domains || []).join('\n')
+      }));
+    };
+
+    const fetchRouteGroups = async () => {
+      loadingGroups.value = true;
+      try {
+        const res = await fetch('/api/user/route-groups', { credentials: 'include' });
+        if (res.ok) {
+          const data = await res.json();
+          hydrateRouteGroups(data.groups);
+        }
+      } catch (e) {
+        console.debug('Failed to fetch route groups', e);
+      } finally {
+        loadingGroups.value = false;
+      }
+    };
+
+    const addRouteGroup = () => {
+      routeGroups.value.push({
+        name: '',
+        enabled: true,
+        default_target: 'premium',
+        domainsText: '',
+        exact_domains: [],
+        keywords: [],
+        ip_cidrs: []
+      });
+    };
+
+    const removeRouteGroup = (idx) => {
+      routeGroups.value.splice(idx, 1);
+    };
+
+    const saveRouteGroups = async () => {
+      savingGroups.value = true;
+      groupMessage.value = '';
+      groupError.value = false;
+      try {
+        const payload = {
+          groups: routeGroups.value.map((g) => ({
+            name: (g.name || '').trim(),
+            enabled: g.enabled !== false,
+            default_target: g.default_target || 'premium',
+            domains: (g.domainsText || '').replace(/\n/g, ',').replace(/;/g, ',').split(',').map((s) => s.trim()).filter(Boolean),
+            exact_domains: g.exact_domains || [],
+            keywords: g.keywords || [],
+            ip_cidrs: g.ip_cidrs || []
+          }))
+        };
+        const res = await fetch('/api/user/route-groups', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '保存失败');
+        hydrateRouteGroups(data.groups);
+        groupMessage.value = '策略组卡片已保存！刷新客户端订阅即可看到独立策略组。';
+      } catch (e) {
+        groupError.value = true;
+        groupMessage.value = e.message;
+      } finally {
+        savingGroups.value = false;
+      }
+    };
+
+    const resetRouteGroups = async () => {
+      savingGroups.value = true;
+      groupMessage.value = '';
+      groupError.value = false;
+      try {
+        const res = await fetch('/api/user/route-groups/reset', { method: 'POST', credentials: 'include' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '恢复默认失败');
+        hydrateRouteGroups(data.groups);
+        groupMessage.value = '已恢复系统默认策略组卡片（Gemini / Claude / OpenAI / AI 编程）。';
+      } catch (e) {
+        groupError.value = true;
+        groupMessage.value = e.message;
+      } finally {
+        savingGroups.value = false;
+      }
+    };
+
     const fetchOverview = async () => {
       loadingOverview.value = true;
       try {
@@ -399,6 +553,8 @@ export default {
         editSettings.value = copy;
         if (activeTab.value === 'lookup') {
           fetchOverview();
+        } else if (activeTab.value === 'groups') {
+          fetchRouteGroups();
         }
       }
     });
@@ -406,6 +562,8 @@ export default {
     watch(activeTab, (tab) => {
       if (tab === 'lookup' && props.visible) {
         fetchOverview();
+      } else if (tab === 'groups' && props.visible) {
+        fetchRouteGroups();
       }
     });
 
@@ -442,6 +600,15 @@ export default {
       checkingRoute,
       routeResult,
       routeCheckError,
+      routeGroups,
+      loadingGroups,
+      savingGroups,
+      groupMessage,
+      groupError,
+      addRouteGroup,
+      removeRouteGroup,
+      saveRouteGroups,
+      resetRouteGroups,
       runRouteCheck,
       categoryBadgeClass,
       handleGenerate,

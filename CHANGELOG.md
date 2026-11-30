@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-11-30
+### Added
+- Per-user self-maintained Routing Rule Group Cards (`Gemini`, `Claude`, `OpenAI`, `AI 编程`, plus custom cards) so each AI service becomes an independent top-level `select` / `selector` group in Clash / Sing-box clients.
+- `GET /api/user/route-groups`, `PUT /api/user/route-groups`, and `POST /api/user/route-groups/reset` endpoints for per-user card management.
+- `策略组卡片` tab in Settings modal for managing per-user routing rule group cards.
+
 ## [0.8.1] - 2026-11-29
 
 ### Added

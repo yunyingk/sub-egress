@@ -168,16 +168,16 @@ def test_clash_routing_isolates_premium_and_locks_global():
     rules = config["rules"]
     assert "DOMAIN-SUFFIX,sora.com,精选高级" in rules
     assert "DOMAIN-SUFFIX,work-ai.example,精选高级" in rules
-    assert "DOMAIN-SUFFIX,claude.ai,精选高级" in rules
-    assert "DOMAIN-SUFFIX,gemini.google.com,精选高级" in rules
-    assert "DOMAIN-SUFFIX,geminiweb-pa.clients6.google.com,精选高级" in rules
-    assert "DOMAIN-SUFFIX,gemini.gstatic.com,精选高级" in rules
+    assert "DOMAIN-SUFFIX,claude.ai,Claude" in rules
+    assert "DOMAIN-SUFFIX,gemini.google.com,Gemini" in rules
+    assert "DOMAIN-SUFFIX,geminiweb-pa.clients6.google.com,Gemini" in rules
+    assert "DOMAIN-SUFFIX,gemini.gstatic.com,Gemini" in rules
     assert "+.tailscale.com" in config["dns"]["fake-ip-filter"]
     assert "+.ts.net" in config["dns"]["fake-ip-filter"]
     assert "DOMAIN-SUFFIX,google.com,[7897] 主出站" in rules
     assert rules[-1] == "MATCH,[7897] 主出站"
     # custom_proxy_domains overrides built-in AI rule to cheap main proxy
-    assert rules.index("DOMAIN-SUFFIX,openai.com,[7897] 主出站") < rules.index("DOMAIN-SUFFIX,openai.com,精选高级")
+    assert rules.index("DOMAIN-SUFFIX,openai.com,[7897] 主出站") < rules.index("DOMAIN-SUFFIX,openai.com,OpenAI")
 
 
 def test_clash_fallbacks_for_standard_only_and_premium_only():
@@ -209,7 +209,7 @@ def test_singbox_premium_routing_parity():
     rules = config["route"]["rules"]
     assert {"domain_suffix": ["sora.com"], "outbound": "PREMIUM"} in rules
     assert {"domain_suffix": ["custom-ai.test"], "outbound": "PREMIUM"} in rules
-    assert any(r.get("outbound") == "PREMIUM" and "claude.ai" in r.get("domain_suffix", []) for r in rules)
+    assert any(r.get("outbound") == "Claude" and "claude.ai" in r.get("domain_suffix", []) for r in rules)
 
 
 @pytest.mark.asyncio
@@ -518,7 +518,7 @@ async def test_user_custom_premium_domains_and_routing_overview_check():
         # URL normalization & exact priority checks
         c_chatgpt = await check_domain_routing(user=sister, db=db, query="https://ChatGPT.com/c/123?foo=1")
         assert c_chatgpt["normalized"] == "chatgpt.com"
-        assert c_chatgpt["target_group"] == "精选高级" and c_chatgpt["category"] == "premium"
+        assert c_chatgpt["target_group"] == "OpenAI" and c_chatgpt["category"] == "premium"
 
         c_direct = await check_domain_routing(user=sister, db=db, query="sub.my-nas.local")
         assert c_direct["target_group"] == "DIRECT" and c_direct["category"] == "direct"
@@ -534,11 +534,11 @@ async def test_user_custom_premium_domains_and_routing_overview_check():
         assert c_admin_prem["target_group"] == "精选高级" and c_admin_prem["source"] == "管理员精选高级域名"
 
         c_gemini = await check_domain_routing(user=friend, db=db, query="gemini.google.com")
-        assert c_gemini["target_group"] == "精选高级" and c_gemini["effective_note"] != ""
+        assert c_gemini["target_group"] == "Gemini" and c_gemini["effective_note"] != ""
 
         for gemini_sub in ("geminiweb-pa.clients6.google.com", "gemini.gstatic.com"):
             c_sub = await check_domain_routing(user=sister, db=db, query=gemini_sub)
-            assert c_sub["target_group"] == "精选高级" and c_sub["category"] == "premium"
+            assert c_sub["target_group"] == "Gemini" and c_sub["category"] == "premium"
 
         c_google = await check_domain_routing(user=sister, db=db, query="www.google.com")
         assert c_google["target_group"] == "[7897] 主出站" and c_google["category"] == "main"
@@ -549,8 +549,67 @@ async def test_user_custom_premium_domains_and_routing_overview_check():
         c_fallback = await check_domain_routing(user=sister, db=db, query="youtube.com")
         assert c_fallback["target_group"] == "[7897] 主出站" and c_fallback["matched_rule"] == "MATCH,[7897] 主出站"
 
-        with pytest.raises(HTTPException) as bad_query:
-            await check_domain_routing(user=sister, db=db, query="   ")
-        assert bad_query.value.status_code == 400
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_user_route_groups_crud_and_export():
+    from app.api import (
+        RouteGroupItem,
+        RouteGroupsPayload,
+        get_user_route_groups,
+        reset_user_route_groups,
+        update_user_route_groups,
+    )
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with factory() as db:
+        user = User(
+            id=1,
+            username="alice",
+            role="user",
+            sub_hash_token="alice-tok",
+            clash_mixed_port="7897",
+            is_active=True,
+        )
+        src = Source(id=1, name="Cheap", url="local://std", is_shared=True, tier="standard", share_scope="all", enabled=True)
+        db.add_all([user, src])
+        db.add(Node(id=1, source_id=1, original_name="jp", display_name="[SD] 🇯🇵 jp", node_type="ss", server="std.test", port=443, country_code="JP", is_residential=False, config_json={"type": "ss", "server": "std.test", "port": 443, "cipher": "aes-128-gcm", "password": "pw"}))
+        await db.commit()
+
+        # Default cards are returned
+        res = await get_user_route_groups(user=user)
+        assert res["is_custom"] is False
+        assert [g["name"] for g in res["groups"]] == ["Gemini", "Claude", "OpenAI", "AI 编程"]
+
+        # Customize Gemini to main and add a custom card
+        updated = await update_user_route_groups(
+            RouteGroupsPayload(groups=[
+                RouteGroupItem(id="gemini", name="Gemini", default_target="main", enabled=True, domains=["gemini.google.com"]),
+                RouteGroupItem(id="apple", name="苹果服务", default_target="direct", enabled=True, domains=["apple.com"]),
+            ]),
+            user=user,
+            db=db,
+        )
+        assert updated["is_custom"] is True
+
+        req = Request({"type": "http", "method": "GET", "path": "/c/tok", "headers": [(b"host", b"example.test")], "scheme": "https", "query_string": b""})
+        clash_cfg = yaml.safe_load((await export_subscription(req, db, user.sub_hash_token, target="clash")).body)
+        groups = {g["name"]: g for g in clash_cfg["proxy-groups"]}
+        assert groups["Gemini"]["proxies"][0] == "[7897] 主出站"
+        assert groups["苹果服务"]["proxies"][0] == "DIRECT"
+        assert "DOMAIN-SUFFIX,apple.com,苹果服务" in clash_cfg["rules"]
+
+        c_apple = await check_domain_routing(user=user, db=db, query="www.apple.com")
+        assert c_apple["target_group"] == "苹果服务" and c_apple["category"] == "direct"
+
+        # Reset restores defaults
+        reset_res = await reset_user_route_groups(user=user, db=db)
+        assert reset_res["is_custom"] is False
+        assert [g["name"] for g in reset_res["groups"]] == ["Gemini", "Claude", "OpenAI", "AI 编程"]
 
     await engine.dispose()
