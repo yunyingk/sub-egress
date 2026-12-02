@@ -18,6 +18,7 @@ from .parsers.uri import parse_subscription_text
 
 DEFAULT_UA = "clash.meta/v1.19.29"
 TRANSIENT_HTTP_STATUSES = {429, 500, 502, 503, 504}
+CONNECTION_ERRORS = (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError, TimeoutError, OSError)
 logger = logging.getLogger(__name__)
 
 
@@ -31,30 +32,42 @@ def get_sync_interval_seconds() -> int:
     return minutes * 60
 
 
-async def _fetch_remote_subscription(
+async def fetch_remote_subscription(
     url: str,
     *,
+    source_id: int | None = None,
+    timeout: float = 30.0,
     max_attempts: int = 3,
     backoff_seconds: tuple[float, ...] = (2.0, 5.0),
-) -> tuple[str, str | None]:
+) -> httpx.Response:
+    fallback_proxy = os.getenv("SUBSCRIPTION_SYNC_PROXY", "").strip() if url.startswith("https://") else ""
+    proxy = None
     last_exc: Exception | None = None
     for attempt in range(max_attempts):
         try:
-            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            async with httpx.AsyncClient(proxy=proxy, timeout=timeout, follow_redirects=True) as client:
                 resp = await client.get(url, headers={"User-Agent": DEFAULT_UA})
                 if resp.status_code == 200:
-                    userinfo = resp.headers.get("subscription-userinfo") or resp.headers.get("Subscription-Userinfo")
-                    return resp.text, userinfo
+                    return resp
                 if resp.status_code in TRANSIENT_HTTP_STATUSES:
                     last_exc = ValueError(f"HTTP Status {resp.status_code}")
                 else:
                     raise ValueError(f"HTTP Status {resp.status_code}")
         except (httpx.HTTPError, TimeoutError, OSError) as exc:
-            last_exc = exc
+            if fallback_proxy and proxy is None and attempt + 1 < max_attempts and isinstance(exc, CONNECTION_ERRORS):
+                proxy = fallback_proxy
+                logger.warning(
+                    "Subscription connection failed; retrying through proxy (source_id=%s, error_type=%s)",
+                    source_id,
+                    type(exc).__name__,
+                )
+                continue
+            last_exc = ValueError(f"Subscription proxy request failed ({type(exc).__name__})") if proxy else exc
 
-        if attempt < max_attempts - 1:
-            delay = backoff_seconds[min(attempt, len(backoff_seconds) - 1)]
-            await asyncio.sleep(delay)
+        if not backoff_seconds:
+            break
+        if attempt + 1 < max_attempts:
+            await asyncio.sleep(backoff_seconds[min(attempt, len(backoff_seconds) - 1)])
 
     if last_exc is not None:
         raise last_exc
@@ -128,7 +141,9 @@ async def sync_single_source(source_id: int, session: AsyncSession) -> bool:
         elif source.url.startswith("anytls://"):
             content = source.url
         else:
-            content, userinfo_header = await _fetch_remote_subscription(source.url)
+            response = await fetch_remote_subscription(source.url, source_id=source_id)
+            content = response.text
+            userinfo_header = response.headers.get("subscription-userinfo")
 
         # Try Clash YAML first, then Sing-box JSON, then URI/Base64
         raw_nodes = parse_clash_yaml(content)

@@ -74,7 +74,7 @@ from .security import (
     verify_session_token,
 )
 from .syncer import (
-    DEFAULT_UA,
+    fetch_remote_subscription,
     parse_userinfo_header,
     ping_single_node,
     sync_single_source,
@@ -2179,54 +2179,52 @@ async def probe_subscription_source(
             if not nodes:
                 raise HTTPException(status_code=400, detail="AnyTLS 链接格式无效")
             return {"success": True, "suggested_name": nodes[0]["name"], "node_count": len(nodes), "source_type": "uri", "traffic_used": 0, "traffic_total": 0}
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            resp = await client.get(url, headers={"User-Agent": DEFAULT_UA})
-            if resp.status_code == 200:
-                # 1. 尝试从 Profile-Title 响应头解析
-                pt = resp.headers.get("profile-title") or resp.headers.get("Profile-Title")
-                if pt:
-                    pt = pt.strip()
-                    if pt.startswith("base64:"):
-                        try:
-                            suggested_name = base64.b64decode(pt[7:]).decode("utf-8", errors="ignore").strip()
-                        except Exception as exc:
-                            logger.debug("Failed to decode base64 profile-title: %s", exc)
-                    else:
-                        suggested_name = urllib.parse.unquote(pt).strip()
+        resp = await fetch_remote_subscription(url, timeout=10.0, max_attempts=2, backoff_seconds=())
+        # 1. 尝试从 Profile-Title 响应头解析
+        pt = resp.headers.get("profile-title") or resp.headers.get("Profile-Title")
+        if pt:
+            pt = pt.strip()
+            if pt.startswith("base64:"):
+                try:
+                    suggested_name = base64.b64decode(pt[7:]).decode("utf-8", errors="ignore").strip()
+                except Exception as exc:
+                    logger.debug("Failed to decode base64 profile-title: %s", exc)
+            else:
+                suggested_name = urllib.parse.unquote(pt).strip()
 
-                # 2. 尝试从 Content-Disposition 响应头解析
-                if not suggested_name:
-                    cd = resp.headers.get("content-disposition") or resp.headers.get("Content-Disposition")
-                    if cd:
-                        m_utf8 = re.search(r"filename\*=UTF-8''([^;]+)", cd, re.IGNORECASE)
-                        if m_utf8:
-                            suggested_name = urllib.parse.unquote(m_utf8.group(1)).strip()
-                        else:
-                            m_std = re.search(r'filename="?([^";]+)"?', cd)
-                            if m_std:
-                                suggested_name = urllib.parse.unquote(m_std.group(1)).strip()
-
-                # 3. 提取流量信息
-                userinfo_header = resp.headers.get("subscription-userinfo") or resp.headers.get("Subscription-Userinfo")
-                if userinfo_header:
-                    uinfo = parse_userinfo_header(userinfo_header)
-                    traffic_used = (uinfo.get("upload") or 0) + (uinfo.get("download") or 0)
-                    traffic_total = uinfo.get("total") or 0
-
-                # 4. 解析节点数量与格式
-                content = resp.text
-                nodes = parse_clash_yaml(content)
-                if nodes:
-                    source_type = "clash"
+        # 2. 尝试从 Content-Disposition 响应头解析
+        if not suggested_name:
+            cd = resp.headers.get("content-disposition") or resp.headers.get("Content-Disposition")
+            if cd:
+                m_utf8 = re.search(r"filename\*=UTF-8''([^;]+)", cd, re.IGNORECASE)
+                if m_utf8:
+                    suggested_name = urllib.parse.unquote(m_utf8.group(1)).strip()
                 else:
-                    nodes = parse_singbox_json(content)
-                    if nodes:
-                        source_type = "singbox"
-                    else:
-                        nodes = parse_subscription_text(content)
-                        if nodes:
-                            source_type = "uri"
-                node_count = len(nodes)
+                    m_std = re.search(r'filename="?([^";]+)"?', cd)
+                    if m_std:
+                        suggested_name = urllib.parse.unquote(m_std.group(1)).strip()
+
+        # 3. 提取流量信息
+        userinfo_header = resp.headers.get("subscription-userinfo") or resp.headers.get("Subscription-Userinfo")
+        if userinfo_header:
+            uinfo = parse_userinfo_header(userinfo_header)
+            traffic_used = (uinfo.get("upload") or 0) + (uinfo.get("download") or 0)
+            traffic_total = uinfo.get("total") or 0
+
+        # 4. 解析节点数量与格式
+        content = resp.text
+        nodes = parse_clash_yaml(content)
+        if nodes:
+            source_type = "clash"
+        else:
+            nodes = parse_singbox_json(content)
+            if nodes:
+                source_type = "singbox"
+            else:
+                nodes = parse_subscription_text(content)
+                if nodes:
+                    source_type = "uri"
+        node_count = len(nodes)
 
     except HTTPException:
         raise

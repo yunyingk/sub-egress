@@ -1,8 +1,18 @@
 import httpx
 import pytest
-from app.api import SourceUpdate, admin_update_source, update_source
-from app.models import Base, Source, User
-from app.syncer import _fetch_remote_subscription, get_sync_interval_seconds
+from app.api import (
+    ProbeSourcePayload,
+    SourceUpdate,
+    admin_update_source,
+    probe_subscription_source,
+    update_source,
+)
+from app.models import Base, Node, Source, User
+from app.syncer import (
+    fetch_remote_subscription,
+    get_sync_interval_seconds,
+    sync_single_source,
+)
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
@@ -20,19 +30,22 @@ def test_sync_interval_defaults_and_clamps(monkeypatch):
     assert get_sync_interval_seconds() == 7200
 
 
-@pytest.mark.asyncio
-async def test_fetch_remote_subscription_retries_transient_errors(monkeypatch):
-    attempts = 0
+PROXY = "http://proxy.example.test:7897"
+URL = "https://sub.example.test"
+CLASH_PAYLOAD = """proxies:
+  - {name: Japan, type: ss, server: node.example.test, port: 443, cipher: aes-128-gcm, password: test-placeholder}
+"""
 
-    class FakeResponse:
-        def __init__(self, status_code: int, text: str = "", headers: dict | None = None):
-            self.status_code = status_code
-            self.text = text
-            self.headers = headers or {}
+
+@pytest.fixture
+def subscription_requests(monkeypatch):
+    routes = []
+    outcomes = []
+    monkeypatch.delenv("SUBSCRIPTION_SYNC_PROXY", raising=False)
 
     class FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
+        def __init__(self, *, proxy, **kwargs):
+            routes.append(proxy)
 
         async def __aenter__(self):
             return self
@@ -41,49 +54,95 @@ async def test_fetch_remote_subscription_retries_transient_errors(monkeypatch):
             return False
 
         async def get(self, url, headers=None):
-            nonlocal attempts
-            attempts += 1
-            if attempts == 1:
-                raise httpx.ConnectTimeout("timed out")
-            if attempts == 2:
-                return FakeResponse(502)
-            return FakeResponse(200, "proxies: []", {"subscription-userinfo": "upload=1; download=2; total=10"})
+            assert url == URL
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
 
     monkeypatch.setattr("app.syncer.httpx.AsyncClient", FakeClient)
-    text, userinfo = await _fetch_remote_subscription("https://sub.example.test", backoff_seconds=(0.0, 0.0))
-    assert attempts == 3
-    assert text == "proxies: []"
-    assert userinfo == "upload=1; download=2; total=10"
+    return routes, outcomes
 
 
 @pytest.mark.asyncio
-async def test_fetch_remote_subscription_does_not_retry_404(monkeypatch):
-    attempts = 0
+async def test_fetch_remote_subscription_retries_transient_errors(subscription_requests):
+    routes, outcomes = subscription_requests
+    outcomes.extend([httpx.ConnectTimeout("timed out"), httpx.Response(502), httpx.Response(200, text=CLASH_PAYLOAD)])
 
-    class FakeResponse:
-        status_code = 404
-        text = "not found"
-        headers = {}
+    response = await fetch_remote_subscription(URL, backoff_seconds=(0.0, 0.0))
 
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
+    assert routes == [None, None, None]
+    assert response.text == CLASH_PAYLOAD
 
-        async def __aenter__(self):
-            return self
 
-        async def __aexit__(self, *args):
-            return False
+@pytest.mark.asyncio
+async def test_fetch_remote_subscription_does_not_retry_404(monkeypatch, subscription_requests):
+    monkeypatch.setenv("SUBSCRIPTION_SYNC_PROXY", PROXY)
+    routes, outcomes = subscription_requests
+    outcomes.append(httpx.Response(404))
 
-        async def get(self, url, headers=None):
-            nonlocal attempts
-            attempts += 1
-            return FakeResponse()
-
-    monkeypatch.setattr("app.syncer.httpx.AsyncClient", FakeClient)
     with pytest.raises(ValueError, match="HTTP Status 404"):
-        await _fetch_remote_subscription("https://sub.example.test", backoff_seconds=(0.0, 0.0))
-    assert attempts == 1
+        await fetch_remote_subscription(URL, backoff_seconds=(0.0, 0.0))
+
+    assert routes == [None]
+
+
+@pytest.mark.asyncio
+async def test_successful_direct_request_does_not_use_proxy(monkeypatch, subscription_requests):
+    monkeypatch.setenv("SUBSCRIPTION_SYNC_PROXY", PROXY)
+    routes, outcomes = subscription_requests
+    outcomes.append(httpx.Response(200, text=CLASH_PAYLOAD))
+
+    assert (await fetch_remote_subscription(URL)).text == CLASH_PAYLOAD
+    assert routes == [None]
+
+
+@pytest.mark.asyncio
+async def test_subscription_probe_uses_proxy_after_dns_failure(monkeypatch, subscription_requests):
+    monkeypatch.setenv("SUBSCRIPTION_SYNC_PROXY", PROXY)
+    routes, outcomes = subscription_requests
+    outcomes.extend([
+        httpx.ConnectError("DNS failed"),
+        httpx.Response(200, text=CLASH_PAYLOAD, headers={"profile-title": "Proxy test"}),
+    ])
+
+    result = await probe_subscription_source(ProbeSourcePayload(url=URL), user=User())
+
+    assert routes == [None, PROXY]
+    assert result["suggested_name"] == "Proxy test"
+    assert result["node_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_sync_preserves_nodes_when_both_routes_fail(monkeypatch, subscription_requests):
+    monkeypatch.setenv("SUBSCRIPTION_SYNC_PROXY", PROXY)
+    routes, outcomes = subscription_requests
+    outcomes.extend([httpx.ConnectTimeout("timed out"), httpx.Response(404)])
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with factory() as db:
+            source = Source(name="Test source", url=URL, raw_content=CLASH_PAYLOAD, node_count=1)
+            db.add(source)
+            await db.flush()
+            node = Node(
+                source_id=source.id, original_name="Japan", display_name="Japan", node_type="ss",
+                server="node.example.test", port=443, config_json={},
+            )
+            db.add(node)
+            await db.commit()
+            source_id, node_id = source.id, node.id
+            assert not await sync_single_source(source_id, db)
+            await db.refresh(source)
+            assert source.status == "error"
+            assert source.raw_content == CLASH_PAYLOAD
+            assert source.node_count == 1
+            assert await db.get(Node, node_id) is not None
+            assert routes == [None, PROXY]
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.asyncio

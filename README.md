@@ -67,6 +67,8 @@ docker compose logs sub-egress
 
 使用通行密钥前，需设置 `WEBAUTHN_ORIGIN` 为浏览器实际访问的完整来源（例如 `https://sub.example.com`；本地开发可用 `http://localhost:8000`），并确保反向代理保留原始 Host。未配置时，通行密钥接口返回 503，密码登录不受影响。升级已有部署时先配置此值；旧版本可能虚增通行密钥计数器，需先核对已有凭证并准备备用登录方式。
 
+可选配置 `SUBSCRIPTION_SYNC_PROXY`（例如 `http://proxy.example.com:7897`）。HTTPS 订阅链接遇到 DNS、连接或超时错误时，定时同步、手动刷新和新增订阅探测会尝试走该代理。
+
 ---
 
 ### 方式 2：Docker 单容器一键运行
