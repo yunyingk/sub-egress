@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-03
+### Added
+- Manual-only nodes: a local YAML proxy marked `manual_only: true` stays out of dynamic, regional, source, main, terminal, and GLOBAL pools, and is exposed only through a `[手动] 专用节点` selector. Sing-box and Base64 exports skip manual-only nodes.
+
 ## [0.9.1] - 2026-12-02
 ### Fixed
 - Subscription sync and link probing can retry HTTPS subscriptions through an optional `SUBSCRIPTION_SYNC_PROXY` after a connection failure.

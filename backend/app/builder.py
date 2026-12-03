@@ -54,6 +54,7 @@ DEFAULT_SNIFFER_CONFIG = {
 PREMIUM_GROUP_NAME = "精选高级"
 DYNAMIC_PREMIUM_GROUP_NAME = "[动态·精选高级] ⭐ 精选高级主备"
 DYNAMIC_GLOBAL_GROUP_NAME = "[动态·全局] 🌐 日常全网优选"
+MANUAL_GROUP_NAME = "[手动] 专用节点"
 
 DEFAULT_ROUTE_GROUPS: list[dict[str, Any]] = [
     {
@@ -262,6 +263,14 @@ def _is_premium_node(item: dict[str, Any]) -> bool:
     return bool(item.get("is_residential"))
 
 
+def _is_manual_node(item: dict[str, Any]) -> bool:
+    """Nodes marked manual_only stay out of every automatic selection pool."""
+    config = item.get("config_json")
+    if isinstance(config, dict) and config.get("manual_only"):
+        return True
+    return bool(item.get("manual_only"))
+
+
 def _dedupe_names(items: list[str]) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
@@ -287,6 +296,8 @@ def extract_dynamic_groups(raw_nodes: list[dict[str, Any]]) -> list[dict[str, An
     for item in raw_nodes:
         name = item.get("display_name") or item.get("name")
         if not name:
+            continue
+        if _is_manual_node(item):
             continue
         if _is_premium_node(item):
             premium_names.append(name)
@@ -359,6 +370,8 @@ def extract_source_groups(raw_nodes: list[dict[str, Any]]) -> list[dict[str, Any
     for item in raw_nodes:
         name = item.get("display_name") or item.get("name")
         if not name:
+            continue
+        if _is_manual_node(item):
             continue
         m = re.match(r'^\[([A-Za-z0-9]+)\]', name)
         code = m.group(1).upper() if m else "OTHER"
@@ -433,6 +446,7 @@ def build_clash_config(
     proxies_list: list[dict[str, Any]] = []
     standard_names: list[str] = []
     premium_names: list[str] = []
+    manual_names: list[str] = []
 
     for item in raw_nodes:
         if "config_json" in item and isinstance(item["config_json"], dict):
@@ -446,9 +460,13 @@ def build_clash_config(
         display_name = item.get("display_name") or item.get("name")
         if not display_name:
             continue
+        manual = _is_manual_node(item)
+        node_cfg.pop("manual_only", None)
         node_cfg["name"] = display_name
         proxies_list.append(node_cfg)
-        if _is_premium_node(item):
+        if manual:
+            manual_names.append(display_name)
+        elif _is_premium_node(item):
             premium_names.append(display_name)
         else:
             standard_names.append(display_name)
@@ -558,6 +576,15 @@ def build_clash_config(
         ])
     }
 
+    # 手动节点独立成组：不参与 url-test / fallback，也不会被主/副/GLOBAL 自动选中。
+    manual_selector = None
+    if manual_names:
+        manual_selector = {
+            "name": MANUAL_GROUP_NAME,
+            "type": "select",
+            "proxies": _dedupe_names([*manual_names, "DIRECT"]),
+        }
+
     route_groups = [
         g for g in get_effective_route_groups(custom_route_groups)
         if g.get("enabled", True) and g.get("name")
@@ -577,7 +604,15 @@ def build_clash_config(
             "proxies": _dedupe_names(cand),
         })
 
-    full_groups = [main_selector, PREMIUM_GROUP_NAME and premium_selector, terminal_selector, global_selector, *route_group_selectors, *sub_groups]
+    full_groups = [
+        main_selector,
+        PREMIUM_GROUP_NAME and premium_selector,
+        terminal_selector,
+        global_selector,
+        *([manual_selector] if manual_selector else []),
+        *route_group_selectors,
+        *sub_groups,
+    ]
 
     # 构造双端口监听器
     listeners = [
@@ -693,6 +728,9 @@ def build_singbox_config(
     supported_nodes: list[dict[str, Any]] = []
 
     for item in raw_nodes:
+        if _is_manual_node(item):
+            # Manual-only nodes are Clash-only for now; never enter Sing-box auto pools.
+            continue
         config = item.get("config_json")
         s = copy.deepcopy(config if isinstance(config, dict) else item)
         tag = item.get("display_name")
@@ -974,6 +1012,8 @@ def build_base64_config(raw_nodes: list[dict[str, Any]]) -> str:
     """
     uris: list[str] = []
     for item in raw_nodes:
+        if _is_manual_node(item):
+            continue
         config = item.get("config_json")
         s = config if isinstance(config, dict) else item
         tag = item.get("display_name", "")
