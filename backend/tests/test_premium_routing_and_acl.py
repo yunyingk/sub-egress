@@ -68,6 +68,25 @@ def _collect_group_members(groups_by_name: dict[str, dict], group_name: str, vis
     return members
 
 
+def _assert_no_group_cycles(groups_by_name: dict[str, dict]) -> None:
+    state: dict[str, int] = {}
+
+    def visit(name: str, stack: list[str]) -> None:
+        if state.get(name) == 1:
+            raise AssertionError(f"group cycle: {' -> '.join([*stack, name])}")
+        if state.get(name) == 2:
+            return
+        state[name] = 1
+        for member in groups_by_name[name].get("proxies", []):
+            if member in groups_by_name:
+                visit(member, [*stack, name])
+        state[name] = 2
+
+    for name in groups_by_name:
+        if state.get(name, 0) == 0:
+            visit(name, [])
+
+
 @pytest.mark.asyncio
 async def test_sync_uses_explicit_source_tier_not_keywords(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
@@ -150,15 +169,26 @@ def test_clash_routing_isolates_premium_and_locks_global():
     ))
     groups = {g["name"]: g for g in config["proxy-groups"]}
     group_order = [g["name"] for g in config["proxy-groups"]]
+    _assert_no_group_cycles(groups)
 
     assert group_order[:4] == ["[7897] 主出站", PREMIUM_GROUP_NAME, "[7898] 副出站", "GLOBAL"]
     assert groups["GLOBAL"]["proxies"][0] == "[7897] 主出站"
 
-    # Standard selectors & dynamic groups must never include premium nodes
-    for std_group in ("[7897] 主出站", "[7898] 副出站", DYNAMIC_GLOBAL_GROUP_NAME, "[动态·美区] 🇺🇸 美国最佳低延迟", "[源·SD] 🌐 供应商 SD 专区"):
+    # 副出站、标准动态组、标准供应商组仍严格排除高级节点
+    for std_group in ("[7898] 副出站", DYNAMIC_GLOBAL_GROUP_NAME, "[动态·美区] 🇺🇸 美国最佳低延迟", "[源·SD] 🌐 供应商 SD 专区"):
         members = _collect_group_members(groups, std_group)
         assert "[RE] 🇺🇸 美国-01 A" not in members
         assert "[RE] 🇺🇸 美国-02 V" not in members
+
+    # 主出站默认仍走标准，但末尾追加高级组/节点供手动选择；
+    # 不能包含 精选高级 本身，否则与 精选高级 -> 主出站 形成环。
+    main_members = groups["[7897] 主出站"]["proxies"]
+    assert main_members[0] == DYNAMIC_GLOBAL_GROUP_NAME
+    assert DYNAMIC_PREMIUM_GROUP_NAME in main_members
+    assert any(name.startswith("[源·RE]") for name in main_members)
+    assert "[RE] 🇺🇸 美国-01 A" in main_members
+    assert "[RE] 🇺🇸 美国-02 V" in main_members
+    assert PREMIUM_GROUP_NAME not in main_members
 
     # Premium group defaults to premium fallback and includes AnyTLS first
     assert groups[PREMIUM_GROUP_NAME]["proxies"][0] == DYNAMIC_PREMIUM_GROUP_NAME
@@ -185,10 +215,12 @@ def test_clash_fallbacks_for_standard_only_and_premium_only():
     std_groups = {g["name"]: g for g in std_only["proxy-groups"]}
     assert std_groups[PREMIUM_GROUP_NAME]["proxies"][0] == "[7897] 主出站"
     assert DYNAMIC_PREMIUM_GROUP_NAME not in std_groups
+    assert PREMIUM_GROUP_NAME not in std_groups["[7897] 主出站"]["proxies"]
 
     prem_only = yaml.safe_load(build_clash_config([_ss_node("[RE] 🇺🇸 美国-01", "us.example.test", "US", "premium")]))
     prem_groups = {g["name"]: g for g in prem_only["proxy-groups"]}
     assert DYNAMIC_PREMIUM_GROUP_NAME in prem_groups["[7897] 主出站"]["proxies"]
+    assert PREMIUM_GROUP_NAME not in prem_groups["[7897] 主出站"]["proxies"]
 
 
 def test_singbox_premium_routing_parity():
@@ -202,8 +234,11 @@ def test_singbox_premium_routing_parity():
         custom_rules=["DOMAIN-SUFFIX,custom-ai.test,__PREMIUM_PROXY__"],
     ))
     outbounds = {o["tag"]: o for o in config["outbounds"]}
-    assert "[RE] 🇺🇸 美国高级" not in outbounds["PROXY"]["outbounds"]
-    assert DYNAMIC_PREMIUM_GROUP_NAME not in outbounds["PROXY"]["outbounds"]
+    proxy_members = outbounds["PROXY"]["outbounds"]
+    assert proxy_members[0] == DYNAMIC_GLOBAL_GROUP_NAME
+    assert "[RE] 🇺🇸 美国高级" in proxy_members
+    assert DYNAMIC_PREMIUM_GROUP_NAME in proxy_members
+    assert "PREMIUM" not in proxy_members
     assert outbounds["PREMIUM"]["default"] == DYNAMIC_PREMIUM_GROUP_NAME
 
     rules = config["route"]["rules"]

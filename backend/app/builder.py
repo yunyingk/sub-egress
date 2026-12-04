@@ -497,13 +497,18 @@ def build_clash_config(
 
     jp_group_name = next((g["name"] for g in dyn_groups if not g.get("is_premium") and g.get("country_code") == "JP"), None)
 
-    # 构建主出站候选列表（仅普通节点；极端情况全为高级节点时才兜底）
+    # 构建主出站候选列表：普通节点在前（默认仍走标准），
+    # 之后追加高级组/节点供手动选择；绝不追加 PREMIUM_GROUP_NAME 本身，
+    # 否则会与 精选高级 -> 主出站 的末位回退形成环。
     if standard_names:
         main_proxies = _dedupe_names([
             *([DYNAMIC_GLOBAL_GROUP_NAME] if DYNAMIC_GLOBAL_GROUP_NAME in standard_dyn_names else []),
             *standard_src_names,
             *standard_dyn_names,
             *standard_names,
+            *premium_dyn_names,
+            *premium_src_names,
+            *premium_names,
         ])
     else:
         main_proxies = _dedupe_names([
@@ -847,12 +852,15 @@ def build_singbox_config(
             "interval": "5m"
         })
 
-    # 主选择器 PROXY（严格仅含普通日常节点；无普通节点时才兜底高级节点）
+    # 主选择器 PROXY：普通节点在前（默认仍走标准），
+    # 之后追加高级组/节点供手动选择；不追加 PREMIUM 选择器本身。
     if standard_tags:
         proxy_candidates = _dedupe_names([
             *([DYNAMIC_GLOBAL_GROUP_NAME] if DYNAMIC_GLOBAL_GROUP_NAME in standard_dyn_tags else []),
             *standard_dyn_tags,
             *standard_tags,
+            *premium_dyn_tags,
+            *premium_tags,
         ])
     elif premium_tags:
         proxy_candidates = _dedupe_names([*premium_dyn_tags, *premium_tags])
