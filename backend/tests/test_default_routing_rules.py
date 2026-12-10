@@ -68,6 +68,11 @@ def test_clash_default_google_rules_order_and_port_binding():
     global_group = next(g for g in config["proxy-groups"] if g["name"] == "GLOBAL")
     assert global_group["proxies"][0] == main_group
 
+    tun = config["tun"]
+    assert tun["enable"] is False
+    assert "100.64.0.0/10" in tun["route-exclude-address"]
+    assert "192.168.0.0/16" in tun["route-exclude-address"]
+
 
 def test_singbox_default_google_rules_precede_cn_direct_without_remote_google_ruleset():
     rendered = build_singbox_config(

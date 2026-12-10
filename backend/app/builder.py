@@ -51,6 +51,30 @@ DEFAULT_SNIFFER_CONFIG = {
     }
 }
 
+# 默认 TUN 模板（默认关闭，不强行接管客户端路由；一旦用户在客户端开启 TUN，
+# 显式排除 CGNAT / Tailscale 100.64.0.0/10 与常规私网/组播网段，防止劫持虚拟组网流量）
+DEFAULT_TUN_CONFIG = {
+    "enable": False,
+    "stack": "system",
+    "auto-route": True,
+    "auto-detect-interface": True,
+    "dns-hijack": ["any:53"],
+    "route-exclude-address": [
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "224.0.0.0/4",
+        "255.255.255.255/32",
+        "fc00::/7",
+        "fe80::/10",
+        "ff00::/8",
+    ],
+}
+
 PREMIUM_GROUP_NAME = "精选高级"
 DYNAMIC_PREMIUM_GROUP_NAME = "[动态·精选高级] ⭐ 精选高级主备"
 DYNAMIC_GLOBAL_GROUP_NAME = "[动态·全局] 🌐 日常全网优选"
@@ -706,6 +730,7 @@ def build_clash_config(
         "find-process-mode": "strict",
         "profile": {"store-selected": True},
         "sniffer": DEFAULT_SNIFFER_CONFIG,
+        "tun": copy.deepcopy(DEFAULT_TUN_CONFIG),
         "listeners": listeners,
         "dns": dns_cfg,
         "proxies": proxies_list,
