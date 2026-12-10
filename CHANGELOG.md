@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.1] - 2026-12-10
+### Added
+- Clash/Mihomo exports now include a default `tun` block (`enable: false`) with `route-exclude-address` covering standard private/multicast ranges and Tailscale CGNAT (`100.64.0.0/10`), preventing TUN mode from hijacking Tailscale traffic when enabled on clients.
+
 ## [0.11.0] - 2026-12-05
 ### Changed
 - Main outbound (`[7897] 主出站` in Clash, `PROXY` in Sing-box) now appends premium groups and nodes as manual candidates after all standard candidates. The default first member remains the standard dynamic global group; the premium selector (`精选高级` / `PREMIUM`) is never added to main, preserving the one-way `精选高级 → 主出站` edge and avoiding a cycle. Terminal outbound (`[7898] 副出站`) remains standard-only.
