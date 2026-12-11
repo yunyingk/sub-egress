@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.4] - 2026-12-11
+### Added
+- Added regional `select` wrapper groups (`[地区·日区] 🇯🇵 日本节点`, `[地区·美区] 🇺🇸 美国节点`, etc.) via `extract_region_selectors` in both Clash and Sing-box exports. Each group defaults to the corresponding `[动态·XX]` `url-test` auto-selector and lists that region's physical nodes for manual pinning without affecting existing top-level selectors.
+- Updated `SettingsModal.vue` preset options with `[地区·XX]` regional selector groups.
+
 ## [0.11.3] - 2026-12-11
 ### Added
 - Route group cards (`default_target`) now accept any valid existing outbound group name (such as regional `url-test` groups like `[动态·日区] 🇯🇵 日本最佳低延迟`, source groups, or manual group) in addition to `premium`, `main`, and `direct`, with safe fallback when a target group is unavailable in a filtered node pool.

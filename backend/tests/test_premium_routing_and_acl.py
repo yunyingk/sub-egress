@@ -626,7 +626,7 @@ async def test_user_route_groups_crud_and_export():
             RouteGroupsPayload(groups=[
                 RouteGroupItem(id="gemini", name="Gemini", default_target="main", enabled=True, domains=["gemini.google.com"]),
                 RouteGroupItem(id="apple", name="苹果服务", default_target="direct", enabled=True, domains=["apple.com"]),
-                RouteGroupItem(id="google_jp", name="谷歌其他", default_target="[动态·日区] 🇯🇵 日本最佳低延迟", enabled=True, domains=["play.google.com"]),
+                RouteGroupItem(id="google_jp", name="谷歌其他", default_target="[地区·日区] 🇯🇵 日本节点", enabled=True, domains=["play.google.com"]),
                 RouteGroupItem(id="missing_target", name="容错测试", default_target="不存在的组", enabled=True, domains=["example.org"]),
             ]),
             user=user,
@@ -639,7 +639,10 @@ async def test_user_route_groups_crud_and_export():
         groups = {g["name"]: g for g in clash_cfg["proxy-groups"]}
         assert groups["Gemini"]["proxies"][0] == "[7897] 主出站"
         assert groups["苹果服务"]["proxies"][0] == "DIRECT"
-        assert groups["谷歌其他"]["proxies"][0] == "[动态·日区] 🇯🇵 日本最佳低延迟"
+        assert groups["谷歌其他"]["proxies"][0] == "[地区·日区] 🇯🇵 日本节点"
+        assert groups["[地区·日区] 🇯🇵 日本节点"]["type"] == "select"
+        assert groups["[地区·日区] 🇯🇵 日本节点"]["proxies"][0] == "[动态·日区] 🇯🇵 日本最佳低延迟"
+        assert len(groups["[地区·日区] 🇯🇵 日本节点"]["proxies"]) >= 2
         assert groups["容错测试"]["proxies"][0] == "精选高级"
         assert "DOMAIN-SUFFIX,apple.com,苹果服务" in clash_cfg["rules"]
         assert "DOMAIN-SUFFIX,play.google.com,谷歌其他" in clash_cfg["rules"]
@@ -647,7 +650,7 @@ async def test_user_route_groups_crud_and_export():
         c_apple = await check_domain_routing(user=user, db=db, query="www.apple.com")
         assert c_apple["target_group"] == "苹果服务" and c_apple["category"] == "direct"
         c_play = await check_domain_routing(user=user, db=db, query="play.google.com")
-        assert c_play["target_group"] == "谷歌其他" and "[动态·日区]" in c_play["effective_note"]
+        assert c_play["target_group"] == "谷歌其他" and "[地区·日区]" in c_play["effective_note"]
 
         # Reset restores defaults
         reset_res = await reset_user_route_groups(user=user, db=db)

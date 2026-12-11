@@ -414,6 +414,31 @@ def extract_dynamic_groups(raw_nodes: list[dict[str, Any]]) -> list[dict[str, An
     return groups
 
 
+def extract_region_selectors(dyn_groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    为各重点地区生成“自动优选 + 手动单节点”二合一的地区 select 入口组，
+    默认排第一的是同国 url-test 自动优选组，其后列出该地区全部物理节点。
+    """
+    region_meta = {
+        code: (flag, short_name, desc.removesuffix("最佳低延迟") + "节点")
+        for code, flag, short_name, desc in DYNAMIC_REGIONS
+    }
+    selectors: list[dict[str, Any]] = []
+    for g in dyn_groups:
+        if g.get("is_premium"):
+            continue
+        code = g.get("country_code")
+        if code not in region_meta or not g.get("proxies"):
+            continue
+        flag, short_name, label = region_meta[code]
+        selectors.append({
+            "name": f"[地区·{short_name}] {flag} {label}",
+            "type": "select",
+            "proxies": _dedupe_names([g["name"], *g["proxies"]]),
+        })
+    return selectors
+
+
 def extract_source_groups(raw_nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     按供应商前缀 [XX] 与节点等级聚合生成供应商专属策略组。
@@ -642,6 +667,9 @@ def build_clash_config(
             "proxies": _dedupe_names([*manual_names, "DIRECT"]),
         }
 
+    region_selectors = extract_region_selectors(dyn_groups)
+    region_selector_names = [g["name"] for g in region_selectors]
+
     route_groups = [
         g for g in get_effective_route_groups(custom_route_groups)
         if g.get("enabled", True) and g.get("name")
@@ -651,6 +679,7 @@ def build_clash_config(
         main_group_name,
         PREMIUM_GROUP_NAME,
         terminal_group_name,
+        *region_selector_names,
         *standard_dyn_names,
         *standard_src_names,
         *premium_dyn_names,
@@ -667,7 +696,7 @@ def build_clash_config(
             main_tag=main_group_name,
             premium_tag=PREMIUM_GROUP_NAME,
             direct_tag="DIRECT",
-            extra_candidates=standard_dyn_names,
+            extra_candidates=[*region_selector_names, *standard_dyn_names],
         )
         route_group_selectors.append({
             "name": g["name"],
@@ -682,6 +711,7 @@ def build_clash_config(
         global_selector,
         *([manual_selector] if manual_selector else []),
         *route_group_selectors,
+        *region_selectors,
         *sub_groups,
     ]
 
@@ -954,6 +984,18 @@ def build_singbox_config(
         "default": premium_candidates[0]
     }
 
+    region_selectors = extract_region_selectors(dyn_groups)
+    region_selector_outbounds = [
+        {
+            "type": "selector",
+            "tag": g["name"],
+            "outbounds": g["proxies"],
+            "default": g["proxies"][0],
+        }
+        for g in region_selectors
+    ]
+    region_selector_tags = [g["name"] for g in region_selectors]
+
     route_groups = [
         g for g in get_effective_route_groups(custom_route_groups)
         if g.get("enabled", True) and g.get("name")
@@ -962,6 +1004,7 @@ def build_singbox_config(
         "direct",
         "PROXY",
         "PREMIUM",
+        *region_selector_tags,
         *(g["tag"] for g in group_outbounds),
     }
     route_group_outbounds = []
@@ -974,7 +1017,7 @@ def build_singbox_config(
             main_tag="PROXY",
             premium_tag="PREMIUM",
             direct_tag="direct",
-            extra_candidates=standard_dyn_tags,
+            extra_candidates=[*region_selector_tags, *standard_dyn_tags],
         )
         route_group_outbounds.append({
             "type": "selector",
@@ -985,7 +1028,7 @@ def build_singbox_config(
 
     # 基础出站
     system_outbounds = [{"type": "direct", "tag": "direct"}]
-    all_outbounds = [proxy_selector, premium_selector, *route_group_outbounds, *group_outbounds, *outbounds, *system_outbounds]
+    all_outbounds = [proxy_selector, premium_selector, *route_group_outbounds, *region_selector_outbounds, *group_outbounds, *outbounds, *system_outbounds]
 
     rule_sets: dict[str, dict[str, str]] = {}
 

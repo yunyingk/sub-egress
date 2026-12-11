@@ -155,7 +155,15 @@
                     <option value="premium">默认走 精选高级</option>
                     <option value="main">默认走 主出站</option>
                     <option value="direct">默认走 直连</option>
-                    <option value="[动态·日区] 🇯🇵 日本最佳低延迟">默认走 日本优选</option>
+                    <option value="[地区·日区] 🇯🇵 日本节点">默认走 日本节点（可固定单节点）</option>
+                    <option value="[地区·美区] 🇺🇸 美国节点">默认走 美国节点（可固定单节点）</option>
+                    <option value="[地区·港区] 🇭🇰 香港节点">默认走 香港节点（可固定单节点）</option>
+                    <option value="[地区·狮城] 🇸🇬 新加坡节点">默认走 新加坡节点（可固定单节点）</option>
+                    <option value="[地区·台区] 🇨🇳 台湾节点">默认走 台湾节点（可固定单节点）</option>
+                    <option value="[地区·韩区] 🇰🇷 韩国节点">默认走 韩国节点（可固定单节点）</option>
+                    <option value="[地区·英区] 🇬🇧 英国节点">默认走 英国节点（可固定单节点）</option>
+                    <option value="[地区·德区] 🇩🇪 德国节点">默认走 德国节点（可固定单节点）</option>
+                    <option value="[动态·日区] 🇯🇵 日本最佳低延迟">默认走 日本优选（仅自动）</option>
                     <option value="[动态·美区] 🇺🇸 美国最佳低延迟">默认走 美国优选</option>
                     <option value="[动态·港区] 🇭🇰 香港最佳低延迟">默认走 香港优选</option>
                     <option value="[动态·狮城] 🇸🇬 新加坡最佳低延迟">默认走 新加坡优选</option>
