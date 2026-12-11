@@ -186,8 +186,13 @@ def get_effective_route_groups(custom_route_groups: list[dict[str, Any]] | None)
         name = str(item.get("name", "")).strip()
         if not name:
             continue
-        target = str(item.get("default_target", "premium")).strip().lower()
-        if target not in ("premium", "main", "direct"):
+        raw_target = str(item.get("default_target", "premium")).strip()
+        lower_target = raw_target.lower()
+        if lower_target in ("premium", "main", "direct"):
+            target = lower_target
+        elif raw_target:
+            target = raw_target
+        else:
             target = "premium"
         normalized.append({
             "name": name,
@@ -303,6 +308,29 @@ def _dedupe_names(items: list[str]) -> list[str]:
             seen.add(name)
             result.append(name)
     return result
+
+
+def _resolve_route_group_candidates(
+    target: str,
+    available_targets: set[str],
+    default_order: list[str],
+    *,
+    main_tag: str,
+    premium_tag: str,
+    direct_tag: str,
+    extra_candidates: list[str],
+) -> list[str]:
+    if target == "direct":
+        cand = [direct_tag, main_tag, premium_tag, *extra_candidates]
+    elif target == "main":
+        cand = [main_tag, premium_tag, direct_tag, *extra_candidates]
+    elif target == "premium":
+        cand = [premium_tag, main_tag, direct_tag, *extra_candidates]
+    elif target in available_targets:
+        cand = [target, *default_order, *extra_candidates]
+    else:
+        cand = [*default_order, *extra_candidates]
+    return _dedupe_names(cand)
 
 
 def extract_dynamic_groups(raw_nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -618,19 +646,33 @@ def build_clash_config(
         g for g in get_effective_route_groups(custom_route_groups)
         if g.get("enabled", True) and g.get("name")
     ]
+    available_clash_targets = {
+        "DIRECT",
+        main_group_name,
+        PREMIUM_GROUP_NAME,
+        terminal_group_name,
+        *standard_dyn_names,
+        *standard_src_names,
+        *premium_dyn_names,
+        *premium_src_names,
+        *([MANUAL_GROUP_NAME] if manual_names else []),
+    }
     route_group_selectors = []
     for g in route_groups:
         target = g.get("default_target", "premium")
-        if target == "direct":
-            cand = ["DIRECT", main_group_name, PREMIUM_GROUP_NAME, *standard_dyn_names]
-        elif target == "main":
-            cand = [main_group_name, PREMIUM_GROUP_NAME, "DIRECT", *standard_dyn_names]
-        else:
-            cand = [PREMIUM_GROUP_NAME, main_group_name, "DIRECT", *standard_dyn_names]
+        cand = _resolve_route_group_candidates(
+            target,
+            available_clash_targets,
+            [PREMIUM_GROUP_NAME, main_group_name, "DIRECT"],
+            main_tag=main_group_name,
+            premium_tag=PREMIUM_GROUP_NAME,
+            direct_tag="DIRECT",
+            extra_candidates=standard_dyn_names,
+        )
         route_group_selectors.append({
             "name": g["name"],
             "type": "select",
-            "proxies": _dedupe_names(cand),
+            "proxies": cand,
         })
 
     full_groups = [
@@ -916,15 +958,24 @@ def build_singbox_config(
         g for g in get_effective_route_groups(custom_route_groups)
         if g.get("enabled", True) and g.get("name")
     ]
+    available_sb_targets = {
+        "direct",
+        "PROXY",
+        "PREMIUM",
+        *(g["tag"] for g in group_outbounds),
+    }
     route_group_outbounds = []
     for g in route_groups:
         target = g.get("default_target", "premium")
-        if target == "direct":
-            cand = ["direct", "PROXY", "PREMIUM"]
-        elif target == "main":
-            cand = ["PROXY", "PREMIUM", "direct"]
-        else:
-            cand = ["PREMIUM", "PROXY", "direct"]
+        cand = _resolve_route_group_candidates(
+            target,
+            available_sb_targets,
+            ["PREMIUM", "PROXY", "direct"],
+            main_tag="PROXY",
+            premium_tag="PREMIUM",
+            direct_tag="direct",
+            extra_candidates=standard_dyn_tags,
+        )
         route_group_outbounds.append({
             "type": "selector",
             "tag": g["name"],
@@ -1260,14 +1311,18 @@ def evaluate_domain_route(
         ]
         hit = _match_rule_list(g_lines, f"策略组卡片 · {g_name}")
         if hit:
-            if g.get("default_target") == "premium":
+            target = g.get("default_target", "premium")
+            if target == "premium":
                 hit["category"] = "premium"
                 if not has_premium_nodes:
                     hit["effective_note"] = "当前账号未接入精选高级节点，客户端将自动回落到主出站"
-            elif g.get("default_target") == "direct":
+            elif target == "direct":
                 hit["category"] = "direct"
+            elif target == "main":
+                hit["category"] = "main"
             else:
                 hit["category"] = "main"
+                hit["effective_note"] = f"默认优先走「{target}」"
             return hit
 
     # 6. 系统内置默认规则

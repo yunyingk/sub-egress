@@ -2080,7 +2080,7 @@ RESERVED_ROUTE_GROUP_NAMES = {"DIRECT", "REJECT", "GLOBAL", "PROXY", "PREMIUM", 
 class RouteGroupItem(BaseModel):
     name: str
     enabled: bool = True
-    default_target: Literal["premium", "main", "direct"] = "premium"
+    default_target: str = "premium"
     domains: list[str] = []
     exact_domains: list[str] = []
     keywords: list[str] = []
@@ -2118,10 +2118,15 @@ async def update_user_route_groups(
         if name in seen_names:
             raise HTTPException(status_code=400, detail=f"策略组名称「{name}」重复")
         seen_names.add(name)
+        raw_target = (item.default_target or "premium").strip()
+        if len(raw_target) > 80:
+            raise HTTPException(status_code=400, detail="策略组默认出口名称过长")
+        lower_target = raw_target.lower()
+        target_val = lower_target if lower_target in ("premium", "main", "direct") else (raw_target or "premium")
         cleaned.append({
             "name": name,
             "enabled": bool(item.enabled),
-            "default_target": item.default_target,
+            "default_target": target_val,
             "domains": [d.strip() for d in item.domains if d.strip()],
             "exact_domains": [d.strip() for d in item.exact_domains if d.strip()],
             "keywords": [k.strip() for k in item.keywords if k.strip()],

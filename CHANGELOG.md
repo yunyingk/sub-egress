@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.3] - 2026-12-11
+### Added
+- Route group cards (`default_target`) now accept any valid existing outbound group name (such as regional `url-test` groups like `[动态·日区] 🇯🇵 日本最佳低延迟`, source groups, or manual group) in addition to `premium`, `main`, and `direct`, with safe fallback when a target group is unavailable in a filtered node pool.
+- Updated `SettingsModal.vue` route group selector with regional dynamic group presets and fallback display for custom API-configured targets.
+
 ## [0.11.2] - 2026-12-10
 ### Fixed
 - Sync `uv.lock` package version with `pyproject.toml` so locked Docker builds succeed cleanly.

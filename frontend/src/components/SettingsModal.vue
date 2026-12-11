@@ -155,6 +155,19 @@
                     <option value="premium">默认走 精选高级</option>
                     <option value="main">默认走 主出站</option>
                     <option value="direct">默认走 直连</option>
+                    <option value="[动态·日区] 🇯🇵 日本最佳低延迟">默认走 日本优选</option>
+                    <option value="[动态·美区] 🇺🇸 美国最佳低延迟">默认走 美国优选</option>
+                    <option value="[动态·港区] 🇭🇰 香港最佳低延迟">默认走 香港优选</option>
+                    <option value="[动态·狮城] 🇸🇬 新加坡最佳低延迟">默认走 新加坡优选</option>
+                    <option value="[动态·台区] 🇨🇳 台湾最佳低延迟">默认走 台湾优选</option>
+                    <option value="[动态·韩区] 🇰🇷 韩国最佳低延迟">默认走 韩国优选</option>
+                    <option value="[动态·英区] 🇬🇧 英国最佳低延迟">默认走 英国优选</option>
+                    <option value="[动态·德区] 🇩🇪 德国最佳低延迟">默认走 德国优选</option>
+                    <option value="[动态·全局] 🌐 日常全网优选">默认走 日常全网优选</option>
+                    <option value="[手动] 专用节点">默认走 手动专用节点</option>
+                    <option v-if="grp.default_target && !['premium','main','direct','[动态·日区] 🇯🇵 日本最佳低延迟','[动态·美区] 🇺🇸 美国最佳低延迟','[动态·港区] 🇭🇰 香港最佳低延迟','[动态·狮城] 🇸🇬 新加坡最佳低延迟','[动态·台区] 🇨🇳 台湾最佳低延迟','[动态·韩区] 🇰🇷 韩国最佳低延迟','[动态·英区] 🇬🇧 英国最佳低延迟','[动态·德区] 🇩🇪 德国最佳低延迟','[动态·全局] 🌐 日常全网优选','[手动] 专用节点'].includes(grp.default_target)" :value="grp.default_target">
+                      默认走 {{ grp.default_target }}
+                    </option>
                   </select>
                   <label class="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
                     <input type="checkbox" v-model="grp.enabled" class="rounded text-sky-600">

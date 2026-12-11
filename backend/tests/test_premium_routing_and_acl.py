@@ -621,11 +621,13 @@ async def test_user_route_groups_crud_and_export():
         assert res["is_custom"] is False
         assert [g["name"] for g in res["groups"]] == ["Gemini", "Claude", "OpenAI", "AI 编程"]
 
-        # Customize Gemini to main and add a custom card
+        # Customize Gemini to main, add custom direct card, region card, and nonexistent fallback card
         updated = await update_user_route_groups(
             RouteGroupsPayload(groups=[
                 RouteGroupItem(id="gemini", name="Gemini", default_target="main", enabled=True, domains=["gemini.google.com"]),
                 RouteGroupItem(id="apple", name="苹果服务", default_target="direct", enabled=True, domains=["apple.com"]),
+                RouteGroupItem(id="google_jp", name="谷歌其他", default_target="[动态·日区] 🇯🇵 日本最佳低延迟", enabled=True, domains=["play.google.com"]),
+                RouteGroupItem(id="missing_target", name="容错测试", default_target="不存在的组", enabled=True, domains=["example.org"]),
             ]),
             user=user,
             db=db,
@@ -637,10 +639,15 @@ async def test_user_route_groups_crud_and_export():
         groups = {g["name"]: g for g in clash_cfg["proxy-groups"]}
         assert groups["Gemini"]["proxies"][0] == "[7897] 主出站"
         assert groups["苹果服务"]["proxies"][0] == "DIRECT"
+        assert groups["谷歌其他"]["proxies"][0] == "[动态·日区] 🇯🇵 日本最佳低延迟"
+        assert groups["容错测试"]["proxies"][0] == "精选高级"
         assert "DOMAIN-SUFFIX,apple.com,苹果服务" in clash_cfg["rules"]
+        assert "DOMAIN-SUFFIX,play.google.com,谷歌其他" in clash_cfg["rules"]
 
         c_apple = await check_domain_routing(user=user, db=db, query="www.apple.com")
         assert c_apple["target_group"] == "苹果服务" and c_apple["category"] == "direct"
+        c_play = await check_domain_routing(user=user, db=db, query="play.google.com")
+        assert c_play["target_group"] == "谷歌其他" and "[动态·日区]" in c_play["effective_note"]
 
         # Reset restores defaults
         reset_res = await reset_user_route_groups(user=user, db=db)
