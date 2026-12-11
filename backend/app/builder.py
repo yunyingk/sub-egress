@@ -414,11 +414,41 @@ def extract_dynamic_groups(raw_nodes: list[dict[str, Any]]) -> list[dict[str, An
     return groups
 
 
-def extract_region_selectors(dyn_groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+DEFAULT_REGION_SELECTOR_COUNTRIES = "JP"
+
+
+def parse_region_selector_countries(
+    raw: str | list[str] | set[str] | None,
+) -> set[str] | None:
     """
-    为各重点地区生成“自动优选 + 手动单节点”二合一的地区 select 入口组，
+    解析启用「地区手选/自动双层入口」的国家码集合。
+    返回 None 表示全部 DYNAMIC_REGIONS；返回空集表示不生成任何地区入口组。
+    """
+    if raw is None:
+        raw = DEFAULT_REGION_SELECTOR_COUNTRIES
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return set()
+        tokens = [t.strip().upper() for t in text.replace("，", ",").split(",") if t.strip()]
+    else:
+        tokens = [str(t).strip().upper() for t in raw if str(t).strip()]
+    if any(t in ("ALL", "*") for t in tokens):
+        return None
+    return set(tokens)
+
+
+def extract_region_selectors(
+    dyn_groups: list[dict[str, Any]],
+    countries: str | list[str] | set[str] | None = DEFAULT_REGION_SELECTOR_COUNTRIES,
+) -> list[dict[str, Any]]:
+    """
+    为指定重点地区生成“自动优选 + 手动单节点”二合一的地区 select 入口组，
     默认排第一的是同国 url-test 自动优选组，其后列出该地区全部物理节点。
     """
+    allowed = parse_region_selector_countries(countries)
+    if allowed is not None and not allowed:
+        return []
     region_meta = {
         code: (flag, short_name, desc.removesuffix("最佳低延迟") + "节点")
         for code, flag, short_name, desc in DYNAMIC_REGIONS
@@ -429,6 +459,8 @@ def extract_region_selectors(dyn_groups: list[dict[str, Any]]) -> list[dict[str,
             continue
         code = g.get("country_code")
         if code not in region_meta or not g.get("proxies"):
+            continue
+        if allowed is not None and code not in allowed:
             continue
         flag, short_name, label = region_meta[code]
         selectors.append({
@@ -491,6 +523,7 @@ def build_clash_config(
     custom_nameserver_policy: dict[str, Any] = None,
     custom_premium_domains: list[str] = None,
     custom_route_groups: list[dict[str, Any]] | None = None,
+    region_selector_countries: str | list[str] | set[str] | None = DEFAULT_REGION_SELECTOR_COUNTRIES,
 ) -> str:
     """
     Builds a clean, production-grade Mihomo / ClashMeta YAML configuration with:
@@ -572,6 +605,9 @@ def build_clash_config(
             grp["tolerance"] = g["tolerance"]
         sub_groups.append(grp)
 
+    region_selectors = extract_region_selectors(dyn_groups, region_selector_countries)
+    region_selector_names = [g["name"] for g in region_selectors]
+
     jp_group_name = next((g["name"] for g in dyn_groups if not g.get("is_premium") and g.get("country_code") == "JP"), None)
 
     # 构建主出站候选列表：普通节点在前（默认仍走标准），
@@ -581,6 +617,7 @@ def build_clash_config(
         main_proxies = _dedupe_names([
             *([DYNAMIC_GLOBAL_GROUP_NAME] if DYNAMIC_GLOBAL_GROUP_NAME in standard_dyn_names else []),
             *standard_src_names,
+            *region_selector_names,
             *standard_dyn_names,
             *standard_names,
             *premium_dyn_names,
@@ -652,6 +689,7 @@ def build_clash_config(
             main_group_name,
             PREMIUM_GROUP_NAME,
             terminal_group_name,
+            *region_selector_names,
             *standard_dyn_names,
             *standard_src_names,
             "DIRECT",
@@ -666,9 +704,6 @@ def build_clash_config(
             "type": "select",
             "proxies": _dedupe_names([*manual_names, "DIRECT"]),
         }
-
-    region_selectors = extract_region_selectors(dyn_groups)
-    region_selector_names = [g["name"] for g in region_selectors]
 
     route_groups = [
         g for g in get_effective_route_groups(custom_route_groups)
@@ -820,6 +855,7 @@ def build_singbox_config(
     custom_rules: list[str] = None,
     custom_premium_domains: list[str] = None,
     custom_route_groups: list[dict[str, Any]] | None = None,
+    region_selector_countries: str | list[str] | set[str] | None = DEFAULT_REGION_SELECTOR_COUNTRIES,
 ) -> str:
     """
     Builds a complete, modern Sing-box JSON configuration with PROXY & PREMIUM separation.
@@ -949,11 +985,24 @@ def build_singbox_config(
             "interval": "5m"
         })
 
+    region_selectors = extract_region_selectors(dyn_groups, region_selector_countries)
+    region_selector_outbounds = [
+        {
+            "type": "selector",
+            "tag": g["name"],
+            "outbounds": g["proxies"],
+            "default": g["proxies"][0],
+        }
+        for g in region_selectors
+    ]
+    region_selector_tags = [g["name"] for g in region_selectors]
+
     # 主选择器 PROXY：普通节点在前（默认仍走标准），
     # 之后追加高级组/节点供手动选择；不追加 PREMIUM 选择器本身。
     if standard_tags:
         proxy_candidates = _dedupe_names([
             *([DYNAMIC_GLOBAL_GROUP_NAME] if DYNAMIC_GLOBAL_GROUP_NAME in standard_dyn_tags else []),
+            *region_selector_tags,
             *standard_dyn_tags,
             *standard_tags,
             *premium_dyn_tags,
@@ -983,18 +1032,6 @@ def build_singbox_config(
         "outbounds": premium_candidates,
         "default": premium_candidates[0]
     }
-
-    region_selectors = extract_region_selectors(dyn_groups)
-    region_selector_outbounds = [
-        {
-            "type": "selector",
-            "tag": g["name"],
-            "outbounds": g["proxies"],
-            "default": g["proxies"][0],
-        }
-        for g in region_selectors
-    ]
-    region_selector_tags = [g["name"] for g in region_selectors]
 
     route_groups = [
         g for g in get_effective_route_groups(custom_route_groups)

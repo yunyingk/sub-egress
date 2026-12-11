@@ -260,7 +260,8 @@ DEFAULT_SETTINGS = {
     "clash_terminal_port": "7898",
     "custom_direct_domains": "ying-qing.cn",
     "custom_nameserver_policy": '{"geosite:cn": ["223.5.5.5", "119.29.29.29"], "+.hosecloud.com": ["223.5.5.5", "119.29.29.29"], "+.ekuaibao.com": ["223.5.5.5", "119.29.29.29"]}',
-    "profile_web_url": ""
+    "profile_web_url": "",
+    "region_selector_countries": "JP",
 }
 
 async def get_system_settings(db: AsyncSession) -> dict[str, str]:
@@ -1202,6 +1203,7 @@ class AdminGlobalSettingsPayload(BaseModel):
     default_target: str
     update_interval: int
     write_api_token: str | None = None
+    region_selector_countries: str | None = None
 
 @router.get("/api/admin/settings", summary="读取管理员全局设置")
 async def admin_get_settings(admin: Annotated[User, Depends(get_current_admin)], db: Annotated[AsyncSession, Depends(get_db)]):
@@ -1210,6 +1212,7 @@ async def admin_get_settings(admin: Annotated[User, Depends(get_current_admin)],
         "default_target": settings.get("default_target", "clash"),
         "update_interval": settings.get("update_interval", "12"),
         "write_api_token_configured": bool(settings.get("write_api_token")),
+        "region_selector_countries": settings.get("region_selector_countries", "JP"),
     }
 
 @router.put("/api/admin/settings", summary="更新管理员全局设置")
@@ -1219,6 +1222,13 @@ async def admin_put_settings(payload: AdminGlobalSettingsPayload, admin: Annotat
     values = {"default_target": payload.default_target, "update_interval": str(payload.update_interval)}
     if payload.write_api_token is not None and payload.write_api_token.strip():
         values["write_api_token"] = payload.write_api_token.strip()
+    if payload.region_selector_countries is not None:
+        normalized_cc = ",".join(
+            c.strip().upper()
+            for c in payload.region_selector_countries.replace("，", ",").split(",")
+            if c.strip()
+        )
+        values["region_selector_countries"] = normalized_cc
     for key, value in values.items():
         result = await db.execute(select(Setting).where(Setting.key == key))
         setting = result.scalar_one_or_none()
@@ -1869,6 +1879,7 @@ async def export_subscription(
             custom_rules=custom_rules_list,
             custom_premium_domains=premium_domains,
             custom_route_groups=matched_user.custom_route_groups,
+            region_selector_countries=settings.get("region_selector_countries", "JP"),
         )
         media_type = "text/yaml; charset=utf-8"
     elif final_target == "sing-box":
@@ -1879,6 +1890,7 @@ async def export_subscription(
             custom_rules=custom_rules_list,
             custom_premium_domains=premium_domains,
             custom_route_groups=matched_user.custom_route_groups,
+            region_selector_countries=settings.get("region_selector_countries", "JP"),
         )
         media_type = "application/json; charset=utf-8"
     else:

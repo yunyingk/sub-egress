@@ -77,6 +77,14 @@
                  class="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500">
           <p class="text-[10px] text-slate-400 mt-1">外部脚本/CI 写入节点时的凭据</p>
         </div>
+
+        <!-- 地区双层入口国家 -->
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">地区手选/自动双层入口</label>
+          <input v-model="settings.region_selector_countries" type="text" placeholder="如 JP 或 JP,US 或 ALL（留空关闭）"
+                 class="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500">
+          <p class="text-[10px] text-slate-400 mt-1">仅对指定国家生成「[地区·XX]」手选/自动二合一策略组，逗号分隔</p>
+        </div>
       </div>
     </div>
 
@@ -188,7 +196,8 @@ export default {
       default_target: 'clash',
       update_interval: 12,
       write_api_token: '',
-      write_api_token_configured: false
+      write_api_token_configured: false,
+      region_selector_countries: 'JP'
     });
 
     const loading = ref(false);
@@ -246,7 +255,8 @@ export default {
 
         const settingsPayload = {
           default_target: settings.default_target,
-          update_interval: settings.update_interval
+          update_interval: settings.update_interval,
+          region_selector_countries: settings.region_selector_countries
         };
         const trimmedToken = settings.write_api_token.trim();
         if (trimmedToken) {

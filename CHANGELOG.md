@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.5] - 2026-12-11
+### Changed
+- Made `[地区·XX]` dual-layer region selectors configurable at runtime via global setting `region_selector_countries` (default: `JP`, supporting comma-separated country codes like `JP,US`, `ALL`, or empty to disable) without requiring redeployment; exposed in `GET/PUT /api/admin/settings` and `AdminRules.vue`.
+
 ## [0.11.4] - 2026-12-11
 ### Added
 - Added regional `select` wrapper groups (`[地区·日区] 🇯🇵 日本节点`, `[地区·美区] 🇺🇸 美国节点`, etc.) via `extract_region_selectors` in both Clash and Sing-box exports. Each group defaults to the corresponding `[动态·XX]` `url-test` auto-selector and lists that region's physical nodes for manual pinning without affecting existing top-level selectors.

@@ -643,6 +643,8 @@ async def test_user_route_groups_crud_and_export():
         assert groups["[地区·日区] 🇯🇵 日本节点"]["type"] == "select"
         assert groups["[地区·日区] 🇯🇵 日本节点"]["proxies"][0] == "[动态·日区] 🇯🇵 日本最佳低延迟"
         assert len(groups["[地区·日区] 🇯🇵 日本节点"]["proxies"]) >= 2
+        assert "[地区·美区] 🇺🇸 美国节点" not in groups
+        assert "[地区·日区] 🇯🇵 日本节点" in groups["[7897] 主出站"]["proxies"]
         assert groups["容错测试"]["proxies"][0] == "精选高级"
         assert "DOMAIN-SUFFIX,apple.com,苹果服务" in clash_cfg["rules"]
         assert "DOMAIN-SUFFIX,play.google.com,谷歌其他" in clash_cfg["rules"]
