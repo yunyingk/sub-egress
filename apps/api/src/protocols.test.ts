@@ -207,8 +207,8 @@ it("亚洲近邻纯净 TCP 跳板组自动为日本 TCP 节点生成防环路链
     );
     expect(relay).toBeTruthy();
     expect(relay.type).toBe("url-test");
-    expect(relay.interval).toBe(600);
-    expect(relay.tolerance).toBe(150);
+    expect(relay.interval).toBe(180);
+    expect(relay.tolerance).toBe(100);
     expect(relay.proxies).toEqual(["HK-Reality", "KR-SS", "SG-A", "TW-Home"]);
 
     const relayed = config.proxies.filter((p: any) => p.name.startsWith("⚡→ "));

@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2026-12-27
+
+- 将 `[中转] 🚀 亚洲近邻TCP跳板` 的 `url-test` 探测周期从 `interval: 600, tolerance: 150` 收紧为 `interval: 180, tolerance: 100`，加快踢出晚间抖动/超时跳板并保留 100ms 内的 HTTP/2 长连接复用稳定性。
+
 ## [2.3.0] - 2026-12-26
 
 - Clash、FlClash 和 Stash 订阅新增 `[中转] 🚀 亚洲近邻TCP跳板`（`url-test`，`interval: 600`、`tolerance: 150`），自动聚合港/台/新/韩纯净直连 TCP 节点（剔除 `CDN`、`xhttp`、`hysteria2`/`tuic` 等 UDP 及已有 `dialer-proxy` 节点）。

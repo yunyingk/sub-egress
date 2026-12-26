@@ -231,7 +231,7 @@ export function extractRelayGroup(
     type: "url-test",
     proxies: unique,
     url: CHECK_URL,
-    interval: 600,
-    tolerance: 150,
+    interval: 180,
+    tolerance: 100,
   };
 }
