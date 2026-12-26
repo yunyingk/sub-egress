@@ -1,0 +1,25 @@
+services:
+  sub-egress-v2:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8000}:8000"
+    networks:
+      - db_network
+      - proxy_network
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - bun -e 'process.exit((await fetch(`http://127.0.0.1:8000/health`)).ok?0:1)'
+      interval: 10s
+      timeout: 5s
+      retries: 6
+networks:
+  db_network:
+    external: true
+    name: ${DB_NETWORK:?Set DB_NETWORK to the external database Docker network}
+  proxy_network:
+    external: true
+    name: ${PROXY_NETWORK:?Set PROXY_NETWORK to the external reverse-proxy Docker network}
